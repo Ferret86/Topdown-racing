@@ -266,8 +266,9 @@ SITE_DEFS = [
     ("port_solenne", "PORT SOLENNE", 1000, _port - 1150, 1300, 800, 0.0, 1.0),
     ("golden_sands", "GOLDEN SANDS", 6000, _sands - 650, 2200, 450, 0.8, 0.7),
     ("ironhaven", "IRONHAVEN DOCKS", -5400, _iron_z - 900, 1500, 700, 1.0, 1.0),
+    ("ironhaven_works", "IRONHAVEN INDUSTRIAL", -4300, _iron_z - 2450, 1500, 800, 1.0, 1.0),
     ("airport", "ISLAND AIRPORT", -8400, _air_z - 1500, 2300, 750, 1.0, 1.0),
-    ("dusty_creek", "DUSTY CREEK", 8500, 6300, 650, 550, 0.9, 0.6),
+    ("dusty_creek", "DUSTY CREEK", 8500, 6300, 720, 660, 0.96, 0.0),
     ("frostpine", "FROSTPINE", 5600, 2300, 380, 320, 0.9, 0.5),
 ]
 SITES = [(sid, name) + G(x, z) + (rx, rz, flat, urban) for sid, name, x, z, rx, rz, flat, urban in SITE_DEFS]
@@ -337,7 +338,172 @@ def biomes(X, Z, h, e):
         if abs(site[2] - X.mean()) < np.ptp(X) / 2 + site[4] * 1.3 and abs(site[3] - Z.mean()) < np.ptp(Z) / 2 + site[5] * 1.3:
             urban = np.maximum(urban, site_weight(X, Z, site) * site[7])
     urban = urban * (e > 0.0)
+    if abs(DC_SITE[2] - X.mean()) < np.ptp(X) / 2 + 1000.0 and abs(DC_SITE[3] - Z.mean()) < np.ptp(Z) / 2 + 1000.0:
+        forest = forest * (1.0 - 0.85 * site_weight(X, Z, DC_SITE))     # the town stands in a clearing
     return grass, forest, snow, ash * (e > 0.0), urban
+
+
+# ------------------------------------------------------------------ towns ---
+# Dusty Creek, the back-country town the game starts in. Everything is laid out in the
+# town's own frame: u along Main Street (east), v across it (south), metres from the centre.
+def _frame(sid, deg):
+    cx, cz = next((s[2], s[3]) for s in SITES if s[0] == sid)
+    c, sn = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return (lambda u, v: (cx + u * c - v * sn, cz + u * sn + v * c)), (lambda du, dv: (du * c - dv * sn, du * sn + dv * c))
+
+
+DC, DC_DIR = _frame("dusty_creek", 8.0)
+DC_SITE = next(s for s in SITES if s[0] == "dusty_creek")
+# name, half width of the asphalt, control points (u, v)
+DC_STREETS = [
+    ("MAIN STREET", 5.0, [(-560, 0), (560, 0)]),
+    ("NORTH STREET", 3.8, [(-430, -150), (320, -150)]),
+    ("SOUTH STREET", 3.8, [(-320, 150), (330, 150)]),
+    ("1ST STREET", 3.8, [(-300, -240), (-300, 240)]),
+    ("2ND STREET", 3.8, [(-100, -240), (-100, 240)]),
+    ("3RD STREET", 3.8, [(100, -240), (100, 240)]),
+    ("4TH STREET", 3.8, [(300, -150), (300, 250)]),
+    ("MILL LANE", 3.0, [(300, -150), (330, -260), (420, -340), (440, -425)]),
+]
+
+
+def _street_line(ctrl):
+    pts = [DC(u, v) for u, v in ctrl]
+    if len(pts) > 2:
+        return catmull_rom(pts, step=2.0, closed=False)[0]
+    (x0, z0), (x1, z1) = pts
+    n = int(math.hypot(x1 - x0, z1 - z0) // 2.0) + 1
+    return np.stack([np.linspace(x0, x1, n), np.linspace(z0, z1, n)], axis=1)
+
+
+STREETS = [(name, half, _street_line(ctrl)) for name, half, ctrl in DC_STREETS]
+STREET_PTS = np.vstack([np.column_stack([pts, np.full(len(pts), half)]) for _n, half, pts in STREETS])
+
+
+def asphalt(X, Z):
+    """Town streets as a distance field: 0.5 at the edge of the asphalt, rising to 1 four
+    metres inside and falling to 0 four metres outside. Stored like this, the edge the
+    shader cuts at 0.5 stays straight however the street lies on the grid."""
+    near = STREET_PTS[(STREET_PTS[:, 0] > X.min() - 12.0) & (STREET_PTS[:, 0] < X.max() + 12.0)
+                      & (STREET_PTS[:, 1] > Z.min() - 12.0) & (STREET_PTS[:, 1] < Z.max() + 12.0)]
+    if len(near) == 0:
+        return np.zeros(X.shape)
+    fx, fz = X.ravel(), Z.ravel()
+    best = np.full(fx.shape, 99.0)
+    for k in range(0, len(near), 256):
+        part = near[k:k + 256]
+        d = np.sqrt((fx[:, None] - part[None, :, 0]) ** 2 + (fz[:, None] - part[None, :, 1]) ** 2) - part[None, :, 2]
+        best = np.minimum(best, d.min(axis=1))
+    return np.clip(0.5 - best / 8.0, 0.0, 1.0).reshape(X.shape)
+
+
+def yards(X, Z):
+    """Bare, trodden earth around the buildings of a town and on their drives (0..1)."""
+    out = np.zeros(X.shape)
+    for model, bx, bz, yaw, _scale in TOWN_BUILDINGS:
+        if model.startswith("tree") or abs(bx - X.mean()) > np.ptp(X) / 2 + 30.0 or abs(bz - Z.mean()) > np.ptp(Z) / 2 + 30.0:
+            continue
+        r = 5.0 if model == "wreck" else (16.0 if model in ("gas_station", "barn", "garage") else 10.0)
+        out = np.maximum(out, 0.85 * (1.0 - smoothstep(r * 0.55, r * 1.25, np.hypot(X - bx, Z - bz))))
+        if model != "wreck":       # the drive, towards the street
+            for k in (7.0, 12.0, 17.0):
+                dx, dz = bx + math.sin(yaw) * k, bz + math.cos(yaw) * k
+                out = np.maximum(out, 0.8 * (1.0 - smoothstep(2.0, 5.5, np.hypot(X - dx, Z - dz))))
+    return out
+
+
+def in_town(px, pz):
+    """True where nothing may be scattered at random: the town plants its own yards."""
+    return np.hypot((px - DC_SITE[2]) / DC_SITE[4], (pz - DC_SITE[3]) / DC_SITE[5]) < 0.92
+
+
+def _layout_dusty_creek():
+    trng = np.random.default_rng(SEED + 31)
+    used, out, lots = [], [], []      # used: (x, z, radius)
+
+    def other_street(x, z, own):
+        return min(float(np.hypot(pts[:, 0] - x, pts[:, 1] - z).min()) - half
+                   for i, (_n, half, pts) in enumerate(STREETS) if i != own)
+
+    def free(x, z, r):
+        return all(math.hypot(x - ux, z - uz) > r + ur for ux, uz, ur in used)
+
+    def put(model, u, v, face, r, scale=1.0):
+        x, z = DC(u, v)
+        dx, dz = DC_DIR(*face)
+        used.append((x, z, r))
+        out.append([model, x, z, math.atan2(dx, dz), scale])
+
+    def lot(pid, name, u, v, face):
+        x, z = DC(u, v)
+        dx, dz = DC_DIR(*face)
+        used.append((x, z, 9.0))
+        lots.append((pid, "lot", name, (x, z), None, math.degrees(math.atan2(-dx, -dz))))
+
+    # Main Street and the edges of town, placed by hand
+    put("gas_station", -400, 23, (0, -1), 13)
+    put("garage", -200, -17, (0, 1), 10)
+    lot("dc_garage", "DUSTY CREEK GARAGE", -182, -12.5, (0, 1))
+    put("diner", -22, 19, (0, -1), 9)
+    lot("dc_diner", "CREEK DINER", -2, 12.5, (0, -1))
+    put("store", 30, -17.5, (0, 1), 8)
+    lot("dc_store", "GENERAL STORE", 46, -12.5, (0, 1))
+    put("church", 200, 27, (0, -1), 11)
+    put("water_tower", 150, -75, (0, 1), 7)
+    put("barn", 486, -452, (-1, 0), 12)
+    put("house_b", 398, -452, (1, 0), 9)
+    lot("dc_farm", "MILLER FARM", 440, -447, (0, 1))
+    put("house_c", -445, -190, (0, 1), 7)
+    lot("dc_salvage", "CREEK SALVAGE", -405, -162.5, (0, 1))
+    for _ in range(9):
+        u, v = trng.uniform(-490, -385), trng.uniform(-262, -205)
+        if free(*DC(u, v), 4.0):
+            a = trng.uniform(0, math.tau)
+            put("wreck", u, v, (math.cos(a), math.sin(a)), 3.2)
+
+    # houses along every straight street, facing it
+    homes = ["house_a", "house_a2", "house_a3", "house_b", "house_c", None]
+    for si, (name, half, ctrl) in enumerate(DC_STREETS):
+        if len(ctrl) != 2:
+            continue
+        (u0, v0), (u1, v1) = ctrl
+        length = math.hypot(u1 - u0, v1 - v0)
+        du, dv = (u1 - u0) / length, (v1 - v0) / length
+        for side in (-1, 1):
+            t = 20.0 + trng.uniform(0, 8)
+            while t < length - 18.0:
+                back = half + 10.5 + trng.uniform(0, 3)
+                u, v = u0 + du * t - dv * side * back, v0 + dv * t + du * side * back
+                x, z = DC(u, v)
+                face = (dv * side, -du * side)
+                if other_street(x, z, si) > 12.0 and free(x, z, 9.5):
+                    trailers = u > 170 and v > 40
+                    model = trng.choice(["trailer", "trailer2", "trailer", None]) if trailers \
+                        else trng.choice(homes, p=[0.2, 0.15, 0.15, 0.13, 0.15, 0.22])
+                    if model is not None:
+                        put(model, u, v, face, 9.5)
+                        for k in range(int(trng.choice([0, 1, 2], p=[0.25, 0.5, 0.25]))):   # trees in the yard
+                            bu = u - face[0] * trng.uniform(11, 16) + face[1] * trng.uniform(-8, 8)
+                            bv = v - face[1] * trng.uniform(11, 16) - face[0] * trng.uniform(-8, 8)
+                            if other_street(*DC(bu, bv), -1) > 6.0 and free(*DC(bu, bv), 3.0):
+                                put(trng.choice(["tree_oak0", "tree_oak1", "tree_pine"]), bu, bv,
+                                    (math.cos(t), math.sin(t)), 2.5, trng.uniform(0.8, 1.3))
+                        if trng.random() < 0.1:
+                            su, sv = u + face[1] * 9.0 - face[0] * 4.0, v - face[0] * 9.0 - face[1] * 4.0
+                            if other_street(*DC(su, sv), -1) > 6.0 and free(*DC(su, sv), 3.2):
+                                put("wreck", su, sv, (face[1], -face[0]), 3.2)
+                t += 22.0 + trng.uniform(0, 6)
+    # loose trees in the blocks and around the edge of town
+    for _ in range(170):
+        u, v = trng.uniform(-560, 560), trng.uniform(-400, 400)
+        x, z = DC(u, v)
+        if other_street(x, z, -1) > 9.0 and free(x, z, 3.5):
+            put(trng.choice(["tree_oak0", "tree_oak1", "tree_pine"], p=[0.4, 0.35, 0.25]), u, v,
+                (math.cos(u), math.sin(u)), 2.5, trng.uniform(0.8, 1.4))
+    return out, lots
+
+
+TOWN_BUILDINGS, TOWN_LOTS = _layout_dusty_creek()
 
 
 # ---------------------------------------------------------------- places ---
@@ -360,7 +526,7 @@ PLACE_DEFS = [
     ("cliff_haven", "harbour", "CLIFF HAVEN", 4080, 80, 170),
     ("storm_watch", "outpost", "STORM WATCH", 4780, 110, -90),
     ("heath_farm", "wells", "HEATH FARM", 3650, 1250, 40),
-]
+] + TOWN_LOTS     # lots in towns give their position directly instead of x and metres inland
 
 
 def cliff_edge(x):
@@ -371,6 +537,8 @@ def cliff_edge(x):
 
 
 def place_xz(x, s):
+    if s is None:
+        return x
     if x > 3000:
         return (x, (cliff_edge(x) + s) if s < 600 else float(coast_z(x)) + s)
     return (x, float(coast_z(x)) + s)
@@ -446,7 +614,7 @@ ROAD_DEFS += [
                       (_air[0] + 2400.0, _air[1] + 300.0), _air]),
     ("DOCK ROAD", [(_air[0] + 2400.0, _air[1] + 300.0), (_iron[0] - 300.0, _iron[1] - 900.0), _iron, _near(_iron)]),
     ("CREEK ROAD", [_mer, (_mer[0] + 2600.0, _mer[1] - 100.0), ((_mer[0] + _creek[0]) / 2, (_mer[1] + _creek[1]) / 2 + 200.0),
-                    _creek, _near(_creek)]),
+                    DC(-900, 0), DC(-560, 0), DC(560, 0), DC(900, 50), _near(_creek)]),
 ]
 roads = []
 for name, ctrl in ROAD_DEFS:
@@ -766,6 +934,7 @@ def scatter(trng, count, x0, z0, height, dist, rocky, min_road, min_s, smin, sma
     ok &= np.minimum(np.minimum(px - MIN_X, MAX_X - px), MAX_Z - pz) > 30.0
     for qx, qz in PLACE_XZ:
         ok &= (px - qx) ** 2 + (pz - qz) ** 2 > (PAD_RADIUS + 6.0) ** 2
+    ok &= ~in_town(px, pz)
     scale = trng.uniform(smin, smax, count)
     rows = np.stack([px, hy - sink * scale, pz, trng.uniform(0, math.tau, count), scale,
                      trng.integers(0, variants, count).astype(np.float64)], axis=1)
@@ -839,7 +1008,9 @@ def build_tile(index):
     u8 = lambda *ch: (np.clip(np.stack(ch, axis=-1), 0.0, 1.0) * 255).astype(np.uint8).tobytes()
     blob = b"".join([
         encode_heights(q),
-        u8(road, rocky, apron, urban),      # ground mask: road, rock-coast weight, bare rock, built-up
+        # ground mask: road and trodden earth, rock-coast weight, bare rock, asphalt (a
+        # distance field, see asphalt())
+        u8(np.maximum(road, yards(X, Z)), rocky, apron, asphalt(X, Z)),
         u8(grass, forest, snow, ash),       # ground cover
         struct.pack("<B4I", int(has_water) | (int(has_cliffs) << 1) | (int(rk > 0.5) << 2), len(rocks), len(pebbles), len(shrubs), len(boulders)),
         rocks.tobytes(), pebbles.tobytes(), shrubs.tobytes(), boulders.tobytes()])
@@ -871,9 +1042,29 @@ import multiprocessing
 overview = np.zeros((TILES_Z * 32, TILES_X * 32, 3), np.uint8)   # 8 m per pixel
 blobs = []
 h_lo, h_hi, n_rocks = 1e9, -1e9, 0
+todo = list(range(TILES_X * TILES_Z))
+only = os.environ.get("ONLY")      # ONLY="x,z,radius" (game coordinates): rebuild just those tiles
+if only:
+    ox_, oz_, orad = (float(v) for v in only.split(","))
+    todo = [i for i in todo if math.hypot(MIN_X + (i % TILES_X + 0.5) * TILE + OX - ox_,
+                                          MIN_Z + (i // TILES_X + 0.5) * TILE + OZ - oz_) < orad]
+    from PIL import Image as _Image
+    overview = np.array(_Image.open(OVERVIEW).convert("RGB"))
+    with open(TILES, "rb") as f:
+        f.seek(16)
+        old_index = [struct.unpack("<QII", f.read(16)) for _ in range(TILES_X * TILES_Z)]
+    old_parts = {}
+    for off, packed, raw in old_index:
+        k = off >> 40
+        if k not in old_parts:
+            old_parts[k] = open(TILES.replace(".bin", f"_{k:02d}.bin"), "rb").read()
+        blobs.append((old_parts[k][off & 0xFFFFFFFFFF:(off & 0xFFFFFFFFFF) + packed], raw))
 with multiprocessing.get_context("fork").Pool() as pool:
-    for i, (data, raw, lo, hi, nr, img) in enumerate(pool.imap(build_tile, range(TILES_X * TILES_Z), chunksize=32)):
-        blobs.append((data, raw))
+    for i, (data, raw, lo, hi, nr, img) in zip(todo, pool.imap(build_tile, todo, chunksize=8 if only else 32)):
+        if only:
+            blobs[i] = (data, raw)
+        else:
+            blobs.append((data, raw))
         h_lo, h_hi, n_rocks = min(h_lo, lo), max(h_hi, hi), n_rocks + nr
         tx, tz = i % TILES_X, i // TILES_X
         overview[tz * 32:(tz + 1) * 32, tx * 32:(tx + 1) * 32] = img
@@ -903,6 +1094,23 @@ for k, part in enumerate(parts):
         f.write(part)
 
 route_pts = [[round(x + OX, 2), y, round(z + OZ, 2)] for x, y, z in route_pts]
+
+# centre lines of the town streets, broken where streets cross
+STREET_MARKS = []
+for si, (name, half, pts) in enumerate(STREETS):
+    others = np.vstack([p for j, (_n, _h, p) in enumerate(STREETS) if j != si])
+    clear = np.array([np.hypot(others[:, 0] - x, others[:, 1] - z).min() > 10.0 for x, z in pts])
+    ys = height_at(pts[:, 0], pts[:, 1])
+    runs, run = [], []
+    for (x, z), y, ok in zip(pts, ys, clear):
+        if ok:
+            run.append([round(float(x) + OX, 2), round(float(y), 2), round(float(z) + OZ, 2)])
+        elif run:
+            runs.append(run)
+            run = []
+    if run:
+        runs.append(run)
+    STREET_MARKS.append({"name": name, "half": half, "runs": [r for r in runs if len(r) > 3]})
 poles = [[round(x + OX, 2), y, round(z + OZ, 2), yaw] for x, y, z, yaw in poles]
 world = {
     "min_x": MIN_X + OX, "min_z": MIN_Z + OZ, "tiles_x": TILES_X, "tiles_z": TILES_Z,
@@ -919,6 +1127,11 @@ world = {
                "points": [[round(float(x) + OX, 1), round(float(z) + OZ, 1)] for x, z in pts[::4]]}
               for name, pts, length in roads],
     "poles": poles,
+    "start_place": PLACE_INDEX["dc_garage"],
+    "buildings": [[m, round(x + OX, 2), round(float(y), 2), round(z + OZ, 2), round(yaw, 3), round(float(sc), 2)]
+                  for (m, x, z, yaw, sc), y in zip(TOWN_BUILDINGS, height_at([b[1] for b in TOWN_BUILDINGS],
+                                                                              [b[2] for b in TOWN_BUILDINGS]))],
+    "streets": STREET_MARKS,
     "cliffs": [[m, round(x + OX, 2), round(y, 2), round(z + OZ, 2), round(yaw, 3), round(s, 3)]
                for m, x, y, z, yaw, s, _feet in CLIFF_FEATURES],
     "places": [{"id": pid, "model": model, "name": name, "x": round(float(px) + OX, 2),
@@ -963,7 +1176,7 @@ def label(x, z, text, font, fill):
 for _sid, name, sx, sz, _rx, _rz, _f, _u in SITES:
     label(sx, sz, name, big, (255, 255, 255))
 for (pid, _m, name, _x, _s, _y), (px, pz) in zip(PLACE_DEFS, PLACE_XZ):
-    if pid in ("depot", "lighthouse", "salt_flats", "mesa"):
+    if pid in ("depot", "lighthouse", "salt_flats", "mesa"):   # the rest would crowd the map
         label(px, pz, name, small, (255, 236, 190))
 for text, gx_, gz_ in [("DESERT COAST", -1500, -9300), ("ROCK COAST", 2700, -9300), ("MOUNT EMBER", -9300, 2200),
                        ("HIGH RANGE", -1500, 900), ("EAST WOODS", 9500, 2500), ("WEST BADLANDS", -9500, -3500),

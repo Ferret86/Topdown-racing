@@ -66,6 +66,10 @@ var _place_shapes := {}
 var _cliff_meshes := {}
 var _cliff_shapes := {}
 var _cliff_mat: ShaderMaterial
+var _buildings: Array = []           # town buildings and trees: [model, x, y, z, yaw, scale]
+var _town_meshes := {}
+var _town_shapes := {}
+var start_place := 0                 # index of the place the career starts at
 var _cliffs: Array = []              # modelled rock formations: [model, x, y, z, yaw, scale]
 var _terrain_physics: PhysicsMaterial
 var _beacons: Array[MeshInstance3D] = []
@@ -105,6 +109,7 @@ func _ready() -> void:
 	_setup_water()
 	_setup_props()
 	_setup_places()
+	_setup_towns()
 	_build_route_markers()
 
 
@@ -502,6 +507,8 @@ func _spawn_tile(key: Vector2i, d: Dictionary) -> void:
 		_spawn_place(root, index)
 	for index in feats.get("cliffs", []):
 		_spawn_cliff(root, index, rock_mat)
+	for index in feats.get("buildings", []):
+		_spawn_building(root, index)
 
 
 func _add_multimesh(parent: Node, mesh: Mesh, buffer: PackedFloat32Array, material: Material = null) -> void:
@@ -752,6 +759,71 @@ func _setup_places() -> void:
 		places.append({"id": p["id"], "model": "place_" + String(p["model"]), "name": p["name"],
 				"pos": pos, "yaw": float(p["yaw"])})
 		_feature(pos, "places", places.size() - 1)
+
+
+## Towns: buildings and trees stream in with their tile, lane markings are always there.
+func _setup_towns() -> void:
+	start_place = int(_data.get("start_place", 0))
+	_town_meshes = _meshes_from("res://assets/models/town.glb")
+	_buildings = _data.get("buildings", [])
+	for i in _buildings.size():
+		_feature(Vector3(_buildings[i][1], 0.0, _buildings[i][3]), "buildings", i)
+
+	# centre lines: a double yellow line on wide streets, a broken one on the others
+	var paint := StandardMaterial3D.new()
+	paint.albedo_color = Color(0.86, 0.68, 0.16)
+	paint.roughness = 0.8
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	var any := false
+	for street in _data.get("streets", []):
+		var wide: bool = float(street["half"]) >= 4.5
+		for run in street["runs"]:
+			for i in range(run.size() - 1):
+				if not wide and i % 5 > 1:      # 4 m of paint, 6 m gap
+					continue
+				var a := Vector3(run[i][0], run[i][1] + 0.05, run[i][2])
+				var b := Vector3(run[i + 1][0], run[i + 1][1] + 0.05, run[i + 1][2])
+				var side := (b - a).cross(Vector3.UP).normalized()
+				for off in ([-0.16, 0.16] if wide else [0.0]):
+					var o: Vector3 = side * float(off)
+					var w := side * 0.06
+					for v in [a + o - w, b + o - w, b + o + w, a + o - w, b + o + w, a + o + w]:
+						st.add_vertex(v)
+					any = true
+	if any:
+		var lines := MeshInstance3D.new()
+		lines.name = "StreetMarkings"
+		lines.mesh = st.commit()
+		lines.material_override = paint
+		lines.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(lines)
+
+
+func _spawn_building(root: Node3D, index: int) -> void:
+	var b: Array = _buildings[index]
+	var model: String = "town_" + String(b[0])
+	var mesh: Mesh = _town_meshes[model]
+	if not _town_shapes.has(model):
+		if model.begins_with("town_tree"):     # only the trunk stops a car
+			var trunk := CylinderShape3D.new()
+			trunk.radius = 0.35
+			trunk.height = 4.0
+			_town_shapes[model] = trunk
+		else:
+			_town_shapes[model] = mesh.create_trimesh_shape()
+	var body := StaticBody3D.new()
+	body.transform = Transform3D(Basis(Vector3.UP, b[4]).scaled(Vector3.ONE * float(b[5])), Vector3(b[1], b[2], b[3]))
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	body.add_child(mi)
+	var cs := CollisionShape3D.new()
+	cs.shape = _town_shapes[model]
+	if model.begins_with("town_tree"):
+		cs.position.y = 2.0
+	body.add_child(cs)
+	root.add_child(body)
 
 
 ## Arches, sea caves, overhangs and needles sculpted in Blender (tools/build_assets.py).

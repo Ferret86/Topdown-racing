@@ -47,7 +47,7 @@ var _shot_dir := ""
 var _clock := 0.0
 var _career_money := 0
 var _career_deliveries := 0
-var _start_place := 0  # --start-place=<index>: where deliveries begin
+var _start_place := -1  # --start-place=<index>: where deliveries begin (default: the world's start town)
 var _preview := false  # --ui screen preview: never touches the saved records
 
 
@@ -268,7 +268,7 @@ func _start_delivery() -> void:
 	hud.race.mode = "delivery"
 	hud.race.set_countdown(-1)
 	hud.show_race()
-	delivery.begin(_start_place)
+	delivery.begin(_start_place if _start_place >= 0 else world.start_place)
 	cam.snap()
 
 

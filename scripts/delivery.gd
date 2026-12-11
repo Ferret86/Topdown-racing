@@ -32,6 +32,7 @@ var car: RigidBody3D
 var active := false
 var autopilot := false
 
+const JOB_RANGE := 7000.0        ## metres, straight line
 var state := "pickup"            ## pickup | haul | wait
 var from_index := 0
 var to_index := 1
@@ -102,8 +103,17 @@ func in_zone() -> bool:
 func _new_job(from: int) -> void:
 	from_index = from
 	to_index = from
-	while to_index == from:
-		to_index = _rng.randi_range(0, world.places.size() - 1)
+	# jobs stay in the neighbourhood: any other place within JOB_RANGE of the pickup
+	var here: Vector3 = world.places[from]["pos"]
+	var near: Array[int] = []
+	for i in world.places.size():
+		if i != from and (world.places[i]["pos"] as Vector3).distance_to(here) < JOB_RANGE:
+			near.append(i)
+	if near.is_empty():
+		while to_index == from:
+			to_index = _rng.randi_range(0, world.places.size() - 1)
+	else:
+		to_index = near[_rng.randi_range(0, near.size() - 1)]
 	cargo = CARGO[_rng.randi_range(0, CARGO.size() - 1)]
 	var a: Vector3 = world.places[from_index]["pos"]
 	var b: Vector3 = world.places[to_index]["pos"]

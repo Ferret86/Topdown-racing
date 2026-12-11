@@ -83,11 +83,23 @@ it and float precision stays in the millimetre range.
 
 Only the north coast (Desert Coast, Rock Coast) is built out so far. The rest of the island
 is a coarse layout to plan with: terrain, ground cover (meadow, forest floor, snow, volcanic
-ash), levelled and marked building land for the planned settlements (`SITE_DEFS`), and
-111 km of trunk roads. There are no buildings, trees or mountain passes yet.
+ash), levelled building land for the planned settlements (`SITE_DEFS`, shown on the map),
+and 112 km of trunk roads. Apart from Dusty Creek there are no buildings, forests or
+mountain passes yet.
+
+**Dusty Creek**, the back-country town in the south-east where the career starts, is the
+first settlement that is built: asphalt streets with centre lines, about 140 houses and
+trailers, gas station, garage, diner, general store, church, water tower, a salvage yard
+and a farm, with five delivery points. Its buildings are in `assets/models/town.glb`
+(`build_town()` in `tools/build_assets.py`); the street plan and the lots are laid out by
+`_layout_dusty_creek()` in the world generator. Contracts go to places within 7 km of the
+pickup, so jobs stay in the neighbourhood.
+
+![Dusty Creek](docs/screenshot_dusty_creek.png)
 
 - `tools/build_world.py` evaluates terrain, roads and props tile by tile from functions of
-  (x, z), on all CPU cores; the full island takes about five minutes. Output is
+  (x, z), on all CPU cores; the full island takes about five minutes. `ONLY="x,z,radius"`
+  (game coordinates) rebuilds just the tiles around a point. Output is
   `tiles.bin` (index) plus `tiles_00.bin`, `tiles_01.bin` ... (75 MB in parts of at most
   48 MB, so they stay below the file size limits of git hosting).
 - The generator works in the coordinates of the north coast (race track at 0/0) and shifts

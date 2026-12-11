@@ -19,7 +19,7 @@ uniform vec3 grass_b : source_color = vec3(0.54, 0.54, 0.22);
 uniform vec3 forest_floor : source_color = vec3(0.21, 0.29, 0.11);
 uniform vec3 snow_col : source_color = vec3(0.90, 0.93, 0.97);
 uniform vec3 ash_col : source_color = vec3(0.15, 0.14, 0.14);
-uniform vec3 paved : source_color = vec3(0.42, 0.42, 0.44);
+uniform vec3 asphalt_col : source_color = vec3(0.21, 0.21, 0.22);
 
 varying vec3 wpos;
 varying float up;  // 1 on flat ground, towards 0 on cliff faces
@@ -92,7 +92,7 @@ void fragment() {
 	float patchy = (n_mid - 0.5) * 0.5 + (n_hi - 0.5) * 0.25;
 	vec3 turf = mix(grass_a, grass_b, clamp(n_low * 0.8 + n_mid * 0.5 - 0.15, 0.0, 1.0)) * (0.9 + 0.2 * n_hi);
 	turf = mix(turf, forest_floor * (0.85 + 0.3 * n_mid), smoothstep(0.3, 0.7, cover.g + patchy));
-	turf = mix(turf, track_dirt * (0.92 + 0.12 * n_hi), road * 0.85);
+	turf = mix(turf, track_dirt * vec3(0.95, 0.84, 0.72) * (0.80 + 0.14 * n_hi), min(road * 1.15, 1.0));   // trodden earth
 	col = mix(col, turf, smoothstep(0.25, 0.75, cover.r + patchy));
 	float ash = smoothstep(0.2, 0.8, cover.a + patchy);
 	col = mix(col, ash_col * (0.8 + 0.5 * n_mid), ash * (1.0 - 0.5 * road));
@@ -101,10 +101,19 @@ void fragment() {
 	col = mix(col, rock * mix(1.0, 0.5, ash), crag);
 	// snow lies on anything that is not too steep
 	col = mix(col, snow_col * (0.93 + 0.1 * n_mid), smoothstep(0.3, 0.7, cover.b + patchy) * smoothstep(0.45, 0.70, up));
-	// built-up land is only marked for now
-	col = mix(col, paved * (0.9 + 0.2 * n_mid), mask.a * 0.85 * (1.0 - road));
+	// town streets: mask.a is a distance field with the edge of the asphalt at 0.5. Worn
+	// asphalt with patches and cracks, a dusty verge on both sides
+	float street = mask.a + (n_hi - 0.5) * 0.035;
+	float verge = smoothstep(0.24, 0.47, street + (n_mid - 0.5) * 0.12);
+	col = mix(col, track_dirt * (0.95 + 0.15 * n_hi), verge * 0.8);
+	float tarmac = smoothstep(0.49, 0.52, street);
+	vec3 tar = asphalt_col * (0.82 + 0.30 * n_mid + 0.12 * n_hi);
+	tar = mix(tar, asphalt_col * 0.72, smoothstep(0.62, 0.70, texture(noise_tex, wpos.xz / 17.0 + vec2(0.3, 0.7)).r));   // repairs
+	tar *= mix(0.72, 1.0, smoothstep(0.02, 0.10, texture(crack_tex, wpos.xz / 7.0).r));
+	tar = mix(tar, track_dirt, 0.25 * smoothstep(0.55, 0.8, n_low));     // dust blown over the road
+	col = mix(col, tar, tarmac);
 	stone = max(stone, crag);
-	bare = max(bare, max(crag, max(mask.a, cover.b)));
+	bare = max(bare, max(crag, max(tarmac, cover.b)));
 	NORMAL = normalize(mix(NORMAL, facet, stone * ROCK_FACETING));
 
 	// --- beach: damp band, freshly wetted sheen, submerged sand with caustics
@@ -139,5 +148,5 @@ void fragment() {
 	// wind ripples, elongated across the prevailing wind
 	vec2 ruv = mat2(vec2(0.906, 0.423), vec2(-0.423, 0.906)) * wpos.xz;
 	NORMAL_MAP = texture(ripple_normal, ruv * vec2(0.14, 0.045)).rgb;
-	NORMAL_MAP_DEPTH = ripple_strength * (1.0 - max(damp, soaked)) * (1.0 - road * 0.6) * (1.0 - 0.55 * bare) * (1.0 - stone);
+	NORMAL_MAP_DEPTH = ripple_strength * (1.0 - max(damp, soaked)) * (1.0 - road * 0.6) * (1.0 - 0.55 * bare) * (1.0 - stone) * (1.0 - smoothstep(0.2, 0.45, mask.a));
 }

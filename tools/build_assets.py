@@ -1188,6 +1188,16 @@ def build_town():
     leaf = mat("town_leaf", (0.24, 0.40, 0.16), rough=1.0)
     leaf_dry = mat("town_leaf_dry", (0.40, 0.44, 0.18), rough=1.0)
     needle = mat("town_needle", (0.13, 0.28, 0.17), rough=1.0)
+    tan = mat("town_tan", (0.72, 0.62, 0.47), rough=0.9)
+    galv = mat("town_galv", (0.62, 0.64, 0.64), rough=0.45, metal=0.55)
+    sage = mat("town_sage", (0.38, 0.42, 0.24), rough=1.0)
+    cactus = mat("town_cactus", (0.30, 0.44, 0.24), rough=0.9)
+    spike = mat("town_yucca", (0.42, 0.50, 0.30), rough=1.0, double=True)
+    bloom = mat("town_bloom", (0.92, 0.88, 0.70), rough=1.0)
+    black = mat("town_black", (0.09, 0.09, 0.10), rough=0.7)
+    hazard = mat("town_hazard", (0.88, 0.62, 0.10), rough=0.7)
+    silo = mat("town_silo", (0.80, 0.78, 0.72), rough=0.9)
+    pond = mat("town_pond", (0.20, 0.42, 0.46), rough=0.2)
     made = []
 
     def done(b):
@@ -1196,7 +1206,7 @@ def build_town():
         made.append(obj)
 
     # --- clapboard house with a full-width porch (three colours)
-    for name, wall, roof in (("house_a", white, shingle), ("house_a2", blue, shingle), ("house_a3", yellow, shingle_red)):
+    for name, wall, roof in (("house_a", white, tin), ("house_a2", tan, tin), ("house_a3", yellow, shingle_red)):
         b = Builder("town_" + name)
         b.box((9.4, 6.9, 0.5), (0, 0.6, 0.25), concrete)
         _gable(b, (9.0, 6.5, 2.9), (0, 0.6, 0.5), wall, roof)
@@ -1411,6 +1421,156 @@ def build_town():
     b.cylinder(0.26, 2.4, (0, 0, 1.2), bark, segments=6, radius2=0.2)
     for i, (r, z, hgt) in enumerate(((2.3, 3.0, 3.0), (1.8, 4.9, 2.8), (1.2, 6.7, 2.6))):
         b.cylinder(r, hgt, (0, 0, z), needle, segments=7, radius2=0.05)
+    done(b)
+    # --- Texas: mesquite, yucca, prickly pear
+    b = Builder("town_tree_mesquite")
+    _tube(b, (0, 0, 0), (0.5, 0.2, 1.5), 0.22, bark, 6)
+    _tube(b, (0.5, 0.2, 1.5), (1.7, 0.6, 2.7), 0.14, bark, 5)
+    _tube(b, (0.5, 0.2, 1.5), (-1.2, -0.5, 2.6), 0.14, bark, 5)
+    _tube(b, (0.5, 0.2, 1.5), (0.3, 1.3, 2.8), 0.12, bark, 5)
+    _blob(b, (1.8, 0.6, 3.1), (2.2, 1.9, 0.8), sage, rnd, segments=7, rings=3)
+    _blob(b, (-1.3, -0.6, 3.0), (2.0, 2.1, 0.75), sage, rnd, segments=7, rings=3)
+    _blob(b, (0.3, 1.4, 3.3), (1.8, 1.7, 0.7), leaf_dry, rnd, segments=6, rings=3)
+    done(b)
+    b = Builder("town_tree_yucca")
+    b.cylinder(0.16, 1.3, (0, 0, 0.65), bark, segments=6)
+    for i in range(14):
+        a = math.tau * i / 14 + rnd.uniform(-0.2, 0.2)
+        tilt = rnd.uniform(0.2, 1.3)
+        out = Vector((math.cos(a) * math.sin(tilt), math.sin(a) * math.sin(tilt), math.cos(tilt)))
+        side = Vector((-math.sin(a), math.cos(a), 0)) * 0.07
+        base = Vector((0, 0, 1.25))
+        b.face([base - side, base + side, base + out * 1.1], spike)
+    b.cylinder(0.04, 1.6, (0, 0, 2.3), bark, segments=4)
+    _blob(b, (0, 0, 3.2), (0.22, 0.22, 0.5), bloom, rnd, segments=5, rings=3)
+    done(b)
+    b = Builder("town_tree_cactus")
+    for cx, cy, cz, rx, ry, rz in ((0, 0, 0.55, 0.5, 0.14, 0.6), (0.45, 0.1, 1.25, 0.14, 0.42, 0.5), (-0.4, -0.05, 1.3, 0.4, 0.13, 0.48),
+                                   (0.6, 0.3, 0.5, 0.13, 0.4, 0.45), (-0.5, 0.2, 1.95, 0.13, 0.34, 0.4), (-0.9, -0.3, 0.45, 0.42, 0.14, 0.45)):
+        _blob(b, (cx, cy, cz), (rx, ry, rz), cactus, rnd, segments=6, rings=3)
+    done(b)
+
+    # --- windmill pump with a stock tank
+    b = Builder("town_windmill")
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            _tube(b, (sx * 1.5, sy * 1.5, 0), (sx * 0.25, sy * 0.25, 9.0), 0.06, galv, 4)
+    for z in (2.0, 4.5, 7.0):
+        k = 1.5 - 1.25 * z / 9.0
+        for (ax, ay), (bx, by) in (((-1, -1), (1, -1)), ((1, -1), (1, 1)), ((1, 1), (-1, 1)), ((-1, 1), (-1, -1))):
+            _tube(b, (ax * k, ay * k, z), (bx * k, by * k, z), 0.035, galv, 4)
+    b.box((0.7, 0.7, 0.1), (0, 0, 9.0), galv)
+    b.cylinder(0.18, 0.5, (0, -0.3, 9.4), galv, axis="Y", segments=8)
+    for i in range(14):
+        a = math.tau * i / 14
+        c, sn = math.cos(a), math.sin(a)
+        c2, sn2 = math.cos(a + 0.32), math.sin(a + 0.32)
+        b.face([Vector((c * 0.45, -0.6, 9.4 + sn * 0.45)), Vector((c * 1.9, -0.6, 9.4 + sn * 1.9)),
+                Vector((c2 * 1.9, -0.72, 9.4 + sn2 * 1.9)), Vector((c2 * 0.45, -0.66, 9.4 + sn2 * 0.45))],
+               mat("town_fan", (0.66, 0.68, 0.68), rough=0.45, metal=0.55, double=True))
+    b.face([Vector((0, 0.1, 9.35)), Vector((0, 2.6, 8.9)), Vector((0, 2.6, 9.9)), Vector((0, 0.1, 9.45))],
+           mat("town_vane", (0.70, 0.22, 0.16), rough=0.7, double=True))
+    b.cylinder(0.04, 9.0, (0, 0, 4.5), galv, segments=4)
+    b.cylinder(2.3, 0.85, (4.6, 0, 0.42), galv, segments=14, cap_mat=pond)
+    _tube(b, (0, 0, 0.4), (2.4, 0, 0.95), 0.05, galv, 4)
+    done(b)
+
+    # --- oil pump jack
+    b = Builder("town_pumpjack")
+    b.box((1.6, 6.4, 0.25), (0, 0, 0.12), concrete)
+    for sx in (-1, 1):
+        _tube(b, (sx * 0.6, -0.9, 0.25), (0, 0, 3.4), 0.09, black, 5)
+        _tube(b, (sx * 0.6, 0.9, 0.25), (0, 0, 3.4), 0.09, black, 5)
+    tilt = Matrix.Rotation(0.16, 4, "X")
+    b.box((0.3, 5.6, 0.42), (0, -0.2, 3.6), hazard, tilt)
+    b.box((0.36, 0.55, 1.7), (0, -3.0, 3.0), black, tilt)
+    b.cylinder(0.03, 2.3, (0, -3.15, 1.5), steel, segments=4)
+    b.cylinder(0.16, 0.9, (0, -3.15, 0.5), steel, segments=8)
+    b.box((0.9, 1.5, 1.1), (0, 2.3, 0.8), black)
+    b.cylinder(0.75, 0.3, (0.6, 2.3, 1.3), hazard, axis="X", segments=10)
+    _tube(b, (0.6, 2.3, 1.9), (0.3, 2.4, 3.9), 0.06, black, 4)
+    b.box((0.8, 0.9, 0.7), (0, 3.4, 0.6), sign_red)
+    done(b)
+
+    # --- grain elevator
+    b = Builder("town_grain_elevator")
+    for i in range(4):
+        b.cylinder(2.7, 16.0, (-8.1 + i * 5.4, 0, 8.0), silo, segments=12)
+    b.box((21.0, 2.6, 2.6), (0, 0, 17.3), galv)
+    b.box((21.4, 3.0, 0.2), (0, 0, 18.7), tin)
+    b.box((3.6, 3.6, 24.0), (13.2, 0, 12.0), silo)
+    b.box((4.0, 4.0, 0.3), (13.2, 0, 24.1), tin)
+    _tube(b, (13.2, -1.9, 20.0), (4.0, -4.5, 6.0), 0.2, galv, 6)
+    b.box((7.0, 5.0, 3.0), (14.0, -5.5, 1.5), galv)
+    b.box((7.6, 5.6, 0.16), (14.0, -5.5, 3.2), tin, Matrix.Rotation(0.1, 4, "X"))
+    b.box((1.0, 0.1, 2.0), (12.5, -8.03, 1.0), dark)
+    done(b)
+
+    # --- feed store: a metal building with a loading dock
+    b = Builder("town_feed_store")
+    _gable(b, (14.0, 9.0, 4.2), (0, 0.5, 0), galv, tin, pitch=0.18)
+    b.box((14.1, 0.14, 1.0), (0, -4.03, 3.4), sign_red)
+    b.box((7.0, 0.18, 0.5), (0, -4.03, 3.4), white)
+    b.box((4.0, 0.14, 3.0), (-3.0, -4.03, 1.5), tan)
+    b.box((1.0, 0.14, 2.1), (3.2, -4.03, 1.05), dark)
+    b.box((1.6, 0.14, 1.0), (5.2, -4.03, 1.9), glass)
+    b.box((14.0, 2.6, 0.7), (0, -5.3, 0.35), concrete)
+    b.box((14.4, 3.2, 0.1), (0, -5.5, 3.0), tin, Matrix.Rotation(0.1, 4, "X"))
+    for i in range(4):
+        b.box((0.12, 0.12, 2.3), (-6.6 + i * 4.4, -6.5, 1.8), steel)
+    for i, (px, py) in enumerate(((1.0, -5.2), (1.9, -5.4), (1.4, -5.3))):
+        b.box((0.8, 0.5, 0.28), (px, py, 0.84 + (0.28 if i == 2 else 0)), cream)
+    _barrel(b, (6.2, -5.4, 0.7), blue)
+    done(b)
+
+    # --- barbecue shack
+    b = Builder("town_bbq")
+    b.box((5.0, 4.0, 2.6), (0, 1.0, 1.3), old_wood)
+    b.box((5.8, 5.0, 0.1), (0, 0.8, 2.9), tin, Matrix.Rotation(-0.14, 4, "X"))
+    b.box((2.4, 0.12, 1.0), (0.6, -1.03, 1.7), dark)
+    b.box((2.8, 0.5, 0.1), (0.6, -1.3, 1.15), wood)
+    b.box((0.9, 0.12, 2.0), (-1.7, -1.03, 1.0), dark)
+    b.box((4.0, 0.3, 0.9), (0, -0.9, 3.5), sign_red)
+    b.cylinder(0.5, 1.8, (4.2, 0.5, 1.0), black, axis="X", segments=10)
+    for sx in (3.6, 4.8):
+        b.box((0.08, 0.6, 0.6), (sx, 0.5, 0.3), black)
+    b.cylinder(0.09, 1.4, (5.0, 0.5, 2.1), black, segments=6)
+    for ty in (-4.0, -6.2):
+        b.box((2.0, 0.8, 0.08), (0, ty, 0.78), wood)
+        for sy in (-0.7, 0.7):
+            b.box((2.0, 0.3, 0.06), (0, ty + sy, 0.45), wood)
+        for sx in (-0.8, 0.8):
+            b.box((0.08, 1.5, 0.74), (sx, ty, 0.37), old_wood)
+    done(b)
+
+    # --- parked pickups
+    for name, paint in (("pickup", red), ("pickup2", white), ("pickup3", teal)):
+        b = Builder("town_" + name)
+        b.box((1.9, 5.1, 0.62), (0, 0, 0.78), paint)
+        b.box((1.8, 1.7, 0.72), (0, -0.45, 1.45), paint)
+        b.box((1.82, 1.3, 0.42), (0, -0.45, 1.52), glass)
+        b.box((1.62, 1.95, 0.5), (0, 1.45, 0.95), dark)
+        b.box((1.9, 0.14, 0.22), (0, -2.58, 0.6), steel)
+        b.box((1.9, 0.14, 0.22), (0, 2.58, 0.6), steel)
+        for sx in (-0.86, 0.86):
+            for sy in (-1.6, 1.55):
+                b.cylinder(0.4, 0.28, (sx, sy, 0.4), rubber, axis="X", segments=10)
+        done(b)
+
+    # --- barbed-wire fence, 12 m, and a ranch gate
+    b = Builder("town_fence")
+    for i in range(5):
+        b.box((0.11, 0.11, 1.35 + 0.08 * (i % 2)), (-6.0 + i * 3.0, 0, 0.67), old_wood)
+    for z in (0.45, 0.8, 1.15):
+        b.box((12.0, 0.02, 0.02), (0, 0, z), steel)
+    done(b)
+    b = Builder("town_ranch_gate")
+    for sx in (-3.8, 3.8):
+        b.cylinder(0.17, 5.2, (sx, 0, 2.6), old_wood, segments=7)
+    _tube(b, (-4.3, 0, 4.9), (4.3, 0, 4.9), 0.15, old_wood, 7)
+    b.box((2.6, 0.08, 0.6), (0, 0, 4.2), old_wood)
+    for sx in (-1.1, 1.1):
+        b.cylinder(0.02, 0.5, (sx, 0, 4.65), steel, segments=4)
     done(b)
     export("town")
 

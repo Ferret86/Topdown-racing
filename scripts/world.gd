@@ -289,8 +289,9 @@ func rock_coast_at(x: float, z: float) -> float:
 	var pz := clampi(int((z - o.y) / cell) + 1, 0, _n - 1)
 	var cover: Color = (_tiles[key]["biome"] as Image).get_pixel(px, pz)
 	var ground: Color = (_tiles[key]["mask"] as Image).get_pixel(px, pz)
-	# everything but the desert shares the clear light of the rock coast for now
-	return maxf(maxf(ground.g, ground.a), maxf(maxf(cover.r, cover.b), cover.a))
+	# everything but the sand desert shares the clear light of the rock coast for now
+	# (ground.b is bare rock on the rock coast and prairie in the dry west)
+	return maxf(maxf(ground.g, maxf(ground.b, ground.a)), maxf(maxf(cover.r, cover.b), cover.a))
 
 
 ## Light and air follow the region: warm sandy haze in the desert, clear sea light on the

@@ -20,6 +20,10 @@ uniform vec3 forest_floor : source_color = vec3(0.21, 0.29, 0.11);
 uniform vec3 snow_col : source_color = vec3(0.90, 0.93, 0.97);
 uniform vec3 ash_col : source_color = vec3(0.15, 0.14, 0.14);
 uniform vec3 asphalt_col : source_color = vec3(0.21, 0.21, 0.22);
+uniform vec3 prairie_earth : source_color = vec3(0.60, 0.38, 0.24);
+uniform vec3 prairie_grass : source_color = vec3(0.74, 0.64, 0.36);
+uniform vec3 prairie_sage : source_color = vec3(0.40, 0.42, 0.28);
+uniform vec3 prairie_caliche : source_color = vec3(0.80, 0.71, 0.56);
 
 varying vec3 wpos;
 varying float up;  // 1 on flat ground, towards 0 on cliff faces
@@ -87,6 +91,16 @@ void fragment() {
 	float bare = max(rocky, steep * mask.g);
 	float stone = steep * smoothstep(0.05, 0.3, mask.g);
 
+	// --- prairie of the dry west (mask.b away from the rock coast): red earth, bleached
+	// grass in tufts and drifts, grey sage here and there, pale caliche on the dirt roads
+	float prairie = mask.b * (1.0 - smoothstep(0.0, 0.04, mask.g));
+	vec3 earth = mix(prairie_earth, prairie_earth * vec3(1.12, 1.05, 0.95), n_low) * (0.88 + 0.2 * n_hi);
+	float tuft = smoothstep(0.44, 0.70, texture(noise_tex, wpos.xz / 3.3).r) * smoothstep(0.25, 0.6, n_mid + (n_low - 0.5) * 0.7);
+	earth = mix(earth, prairie_grass * (0.88 + 0.2 * n_hi), max(0.7 * tuft, 0.5 * smoothstep(0.40, 0.75, n_low * 0.6 + n_mid * 0.5)));
+	earth = mix(earth, prairie_sage, 0.55 * smoothstep(0.66, 0.74, texture(noise_tex, wpos.zx / 9.0 + vec2(0.4, 0.1)).r));
+	earth = mix(earth, prairie_caliche * (0.92 + 0.12 * n_hi), min(road * 1.2, 1.0));
+	col = mix(col, earth, smoothstep(0.2, 0.8, prairie + (n_mid - 0.5) * 0.4));
+
 	// --- the rest of the island, so far only as ground cover: meadows, forest floor, ash
 	// fields, snow, and bare rock wherever the mountains get steep
 	float patchy = (n_mid - 0.5) * 0.5 + (n_hi - 0.5) * 0.25;
@@ -148,5 +162,5 @@ void fragment() {
 	// wind ripples, elongated across the prevailing wind
 	vec2 ruv = mat2(vec2(0.906, 0.423), vec2(-0.423, 0.906)) * wpos.xz;
 	NORMAL_MAP = texture(ripple_normal, ruv * vec2(0.14, 0.045)).rgb;
-	NORMAL_MAP_DEPTH = ripple_strength * (1.0 - max(damp, soaked)) * (1.0 - road * 0.6) * (1.0 - 0.55 * bare) * (1.0 - stone) * (1.0 - smoothstep(0.2, 0.45, mask.a));
+	NORMAL_MAP_DEPTH = ripple_strength * (1.0 - max(damp, soaked)) * (1.0 - road * 0.6) * (1.0 - 0.55 * bare) * (1.0 - stone) * (1.0 - smoothstep(0.2, 0.45, mask.a)) * (1.0 - 0.75 * prairie);
 }

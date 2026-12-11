@@ -84,18 +84,24 @@ it and float precision stays in the millimetre range.
 Only the north coast (Desert Coast, Rock Coast) is built out so far. The rest of the island
 is a coarse layout to plan with: terrain, ground cover (meadow, forest floor, snow, volcanic
 ash), levelled building land for the planned settlements (`SITE_DEFS`, shown on the map),
-and 112 km of trunk roads. Apart from Dusty Creek there are no buildings, forests or
+and 113 km of trunk roads. Apart from Dusty Creek there are no buildings, forests or
 mountain passes yet.
 
-**Dusty Creek**, the back-country town in the south-east where the career starts, is the
-first settlement that is built: asphalt streets with centre lines, about 140 houses and
-trailers, gas station, garage, diner, general store, church, water tower, a salvage yard
-and a farm, with five delivery points. Its buildings are in `assets/models/town.glb`
-(`build_town()` in `tools/build_assets.py`); the street plan and the lots are laid out by
-`_layout_dusty_creek()` in the world generator. Contracts go to places within 7 km of the
-pickup, so jobs stay in the neighbourhood.
+**Dusty Creek**, the Texan prairie town in the dry west where the career starts, is the
+first settlement that is built. A paved highway (Main Street) runs through it from Salt
+Flats Station to the west coast; two cross streets are paved, the rest are graded dirt
+roads. Along them stand about 130 ranch houses, shacks and trailers with pickups on the
+drives, gas station, garage, feed store, diner, general store, barbecue shack, church,
+water tower and grain elevator; around the edge a ranch with barbed-wire pastures,
+windmill pumps, an oil patch with pump jacks and a salvage yard. Six lots take deliveries.
+The ground of the dry west is prairie (red earth, bleached grass, sage) drawn by the
+terrain shader from the blue channel of the ground mask. The buildings are in
+`assets/models/town.glb` (`build_town()` in `tools/build_assets.py`); the street plan and
+the lots are laid out by `_layout_dusty_creek()` in the world generator. Contracts go to
+places within 7 km of the pickup, so jobs stay in the neighbourhood.
 
 ![Dusty Creek](docs/screenshot_dusty_creek.png)
+![Miller Ranch](docs/screenshot_dusty_creek_ranch.png)
 
 - `tools/build_world.py` evaluates terrain, roads and props tile by tile from functions of
   (x, z), on all CPU cores; the full island takes about five minutes. `ONLY="x,z,radius"`

@@ -20,7 +20,7 @@ and **Blender**. Sand dunes, a turquoise coast, dust plumes and tyre ruts that s
 | Reset to checkpoint | R                 | Y              |
 | Camera mode       | C                   | RB             |
 | Pause             | Esc                 | Start          |
-| Start / confirm   | Enter               | A              |
+| Menus             | Up / Down, Enter, Esc | D-pad, A, B  |
 
 ## Project layout
 
@@ -30,7 +30,9 @@ and **Blender**. Sand dunes, a turquoise coast, dust plumes and tyre ruts that s
 | `scripts/world.gd` | Builds terrain, sea, lighting, props and route markers from `world.json` |
 | `scripts/car.gd` | Raycast-suspension arcade car (all tuning values are `@export`ed) |
 | `scripts/tire_tracks.gd` | Persistent tyre ruts |
-| `scripts/follow_camera.gd`, `scripts/hud.gd` | Camera and UI (all in-game text is in `hud.gd`) |
+| `scripts/follow_camera.gd` | Camera |
+| `scripts/hud.gd`, `scripts/ui/` | UI: race HUD, menus, shared style (`ui_style.gd` holds colours and fonts; all in-game text is in `scripts/ui/`) |
+| `assets/fonts/` | Barlow Condensed (SIL Open Font License, see `OFL.txt`) |
 | `shaders/` | Sand, sea and tyre-rut shaders |
 | `assets/models/*.glb` | Models exported from Blender |
 | `assets/world/world.json` | Heightfield, race route and prop placement |
@@ -60,4 +62,5 @@ overwrites both.
 godot -- --autopilot            # the car drives itself around the route
 godot -- --shots=/some/dir      # autopilot + timed screenshots, then quit
 godot -- --view=x,y,z,tx,ty,tz  # fixed camera at x,y,z looking at tx,ty,tz
+godot -- --ui=finish            # preview a UI screen: pause | finish | controls
 ```

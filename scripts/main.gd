@@ -6,6 +6,8 @@ enum State { MENU, COUNTDOWN, RACING, FINISHED }
 const LAPS := 3
 const CHECKPOINT_RADIUS := 17.0
 const RECORDS_PATH := "user://records.cfg"
+const TRACK_ID := "desert_coast"
+const TRACK_NAME := "DESERT COAST"
 
 const WorldScript := preload("res://scripts/world.gd")
 const CarScript := preload("res://scripts/car.gd")
@@ -23,10 +25,16 @@ var hud: CanvasLayer
 var lap := 1
 var next_checkpoint := 1
 var last_checkpoint := 0
+var passed_checkpoints := 0
 var race_time := 0.0
 var lap_start := 0.0
+var last_lap := 0.0
+var lap_times: Array[float] = []
+var splits: Array[float] = []          # this lap: time at each checkpoint
 var best_lap_session := 0.0
 var best_lap_record := 0.0
+var best_splits: Array = []            # checkpoint times of the record lap
+var live_delta := INF
 var countdown := 0.0
 
 var _autopilot := false
@@ -34,6 +42,7 @@ var _route_hint := -1
 var _shots: Array = []
 var _shot_dir := ""
 var _clock := 0.0
+var _preview := false  # --ui screen preview: never touches the saved records
 
 
 func _ready() -> void:
@@ -67,10 +76,22 @@ func _ready() -> void:
 	hud = HudScript.new()
 	hud.name = "HUD"
 	add_child(hud)
+	hud.start_requested.connect(_start_countdown)
+	hud.restart_requested.connect(_start_countdown)
+	hud.resume_requested.connect(_set_paused.bind(false))
+	hud.menu_requested.connect(_enter_menu)
+	hud.quit_requested.connect(get_tree().quit)
+	var flat := PackedVector2Array()
+	for i in range(0, world.route.size(), 3):
+		flat.append(Vector2(world.route[i].x, world.route[i].z))
+	hud.race.set_route(flat)
+	hud.race.laps = LAPS
+	hud.race.checkpoint_count = world.checkpoints.size()
 
 	_enter_menu()
 
-	# developer options:  godot -- --autopilot | --shots=<dir> | --menu-shot=<dir>
+	# developer options:  godot -- --autopilot | --shots=<dir> | --view=... | --ui=<screen>
+	var ui_test := ""
 	for arg in OS.get_cmdline_user_args():
 		if arg == "--autopilot":
 			_autopilot = true
@@ -81,6 +102,8 @@ func _ready() -> void:
 		elif arg.begins_with("--menu-shot="):
 			_shot_dir = arg.trim_prefix("--menu-shot=")
 			_shots = [1.5]
+		elif arg.begins_with("--ui="):  # preview a screen: pause | finish | controls
+			ui_test = arg.trim_prefix("--ui=")
 		elif arg.begins_with("--view="):  # x,y,z,target_x,target_y,target_z : fixed camera
 			var v := arg.trim_prefix("--view=").split_floats(",")
 			var fixed := Camera3D.new()
@@ -93,6 +116,19 @@ func _ready() -> void:
 		car.player_controlled = false
 		_start_countdown()
 		countdown = 0.6
+	match ui_test:
+		"pause":
+			_start_countdown()
+			_set_paused(true)
+		"controls":
+			hud.menu.open("controls")
+		"finish":
+			_preview = true
+			_start_countdown()
+			lap_times = [84.512, 81.207, 82.933]
+			best_lap_session = 81.207
+			race_time = 248.652
+			_finish()
 
 
 func _setup_input() -> void:
@@ -105,15 +141,12 @@ func _setup_input() -> void:
 		"reset_car": [KEY_R],
 		"toggle_camera": [KEY_C],
 		"pause": [KEY_ESCAPE],
-		"confirm": [KEY_ENTER, KEY_KP_ENTER],
-		"quit": [KEY_Q],
 	}
 	var buttons := {
 		"handbrake": JOY_BUTTON_A,
 		"reset_car": JOY_BUTTON_Y,
 		"toggle_camera": JOY_BUTTON_RIGHT_SHOULDER,
 		"pause": JOY_BUTTON_START,
-		"confirm": JOY_BUTTON_A,
 	}
 	var axes := {
 		"accelerate": [JOY_AXIS_TRIGGER_RIGHT, 1.0],
@@ -142,12 +175,15 @@ func _setup_input() -> void:
 func _load_records() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(RECORDS_PATH) == OK:
-		best_lap_record = cfg.get_value("desert_coast", "best_lap", 0.0)
+		best_lap_record = cfg.get_value(TRACK_ID, "best_lap", 0.0)
+		best_splits = cfg.get_value(TRACK_ID, "best_splits", [])
 
 
 func _save_records() -> void:
 	var cfg := ConfigFile.new()
-	cfg.set_value("desert_coast", "best_lap", best_lap_record)
+	cfg.load(RECORDS_PATH)
+	cfg.set_value(TRACK_ID, "best_lap", best_lap_record)
+	cfg.set_value(TRACK_ID, "best_splits", best_splits)
 	cfg.save(RECORDS_PATH)
 
 
@@ -163,8 +199,11 @@ func _enter_menu() -> void:
 	get_tree().paused = false
 	car.controls_locked = true
 	_place_on_grid()
-	hud.set_race_visible(false)
-	hud.show_menu(best_lap_record)
+	hud.show_main_menu({
+		"title": "TOPDOWN", "title_accent": "RACING", "tagline": "ARCADE RALLY TIME TRIAL",
+		"track": TRACK_NAME, "length_km": world.route.size() * 2.0 / 1000.0, "laps": LAPS,
+		"best_lap": best_lap_record, "version": "PROTOTYPE BUILD 0.1",
+	})
 
 
 func _start_countdown() -> void:
@@ -176,13 +215,23 @@ func _start_countdown() -> void:
 	lap = 1
 	next_checkpoint = 1
 	last_checkpoint = 0
+	passed_checkpoints = 0
 	race_time = 0.0
 	lap_start = 0.0
+	last_lap = 0.0
+	lap_times.clear()
+	splits.clear()
 	best_lap_session = 0.0
+	live_delta = INF
 	countdown = 3.0
 	world.set_active_checkpoint(next_checkpoint)
-	hud.set_race_visible(true)
-	hud.show_countdown("3")
+	hud.show_race()
+	hud.race.set_countdown(3)
+
+
+func _set_paused(paused: bool) -> void:
+	get_tree().paused = paused
+	hud.show_pause(paused)
 
 
 func _finish() -> void:
@@ -191,8 +240,12 @@ func _finish() -> void:
 	var record := best_lap_record <= 0.0 or best_lap_session < best_lap_record
 	if record:
 		best_lap_record = best_lap_session
-		_save_records()
-	hud.show_finish(race_time, best_lap_session, record)
+		if not _preview:
+			_save_records()
+	hud.show_finish({
+		"track": TRACK_NAME, "total": race_time, "laps": lap_times.duplicate(),
+		"best_index": lap_times.find(best_lap_session), "new_record": record, "record": best_lap_record,
+	})
 
 
 func _respawn() -> void:
@@ -205,17 +258,14 @@ func _respawn() -> void:
 # ------------------------------------------------------------------- input ---
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("pause") and state in [State.RACING, State.COUNTDOWN]:
-		get_tree().paused = not get_tree().paused
-		hud.show_pause(get_tree().paused)
+	if event.is_action_pressed("pause") or event.is_action_pressed("ui_cancel"):
+		if hud.handle_back():
+			pass
+		elif state in [State.RACING, State.COUNTDOWN]:
+			_set_paused(not get_tree().paused)
+		get_viewport().set_input_as_handled()
 	elif get_tree().paused:
-		if event.is_action_pressed("reset_car"):
-			hud.show_pause(false)
-			_start_countdown()
-		elif event.is_action_pressed("quit"):
-			get_tree().quit()
-	elif event.is_action_pressed("confirm") and state in [State.MENU, State.FINISHED]:
-		_start_countdown()
+		return
 	elif event.is_action_pressed("reset_car"):
 		_respawn()
 	elif event.is_action_pressed("toggle_camera"):
@@ -229,15 +279,13 @@ func _physics_process(delta: float) -> void:
 		return
 	match state:
 		State.COUNTDOWN:
-			var before := ceili(countdown)
 			countdown -= delta
 			if countdown <= 0.0:
 				state = State.RACING
 				car.controls_locked = false
-				hud.show_countdown("")
-				hud.flash("GO!", "", 1.0)
-			elif ceili(countdown) != before:
-				hud.show_countdown(str(ceili(countdown)))
+				hud.race.set_countdown(0)
+			else:
+				hud.race.set_countdown(ceili(countdown))
 		State.RACING:
 			race_time += delta
 			_check_progress()
@@ -245,8 +293,28 @@ func _physics_process(delta: float) -> void:
 				_respawn()
 			if _autopilot:
 				_drive_autopilot()
-	hud.update_race(lap, LAPS, race_time - lap_start if state == State.RACING else race_time,
-			maxf(best_lap_record, 0.0) if best_lap_session <= 0.0 else _best_shown(), car.speed_kmh())
+	_update_hud()
+
+
+func _update_hud() -> void:
+	var r: Control = hud.race
+	r.lap = lap
+	r.lap_time = race_time - lap_start
+	r.total_time = race_time
+	r.last_lap = last_lap
+	r.best_lap = best_lap_record if best_lap_session <= 0.0 else _best_shown()
+	r.live_delta = live_delta
+	r.speed_kmh = car.speed_kmh()
+	r.gear = car.gear
+	r.rpm = car.rpm
+	r.slide = car.slide
+	r.handbrake = car.in_handbrake and state == State.RACING
+	r.checkpoint = passed_checkpoints
+	r.car_pos = Vector2(car.global_position.x, car.global_position.z)
+	var f: Vector3 = -car.global_basis.z
+	r.car_heading = atan2(f.x, -f.z)
+	var cp: Vector3 = world.route[world.checkpoints[next_checkpoint]]
+	r.next_checkpoint_pos = Vector2(cp.x, cp.z)
 
 
 func _best_shown() -> float:
@@ -261,16 +329,35 @@ func _check_progress() -> void:
 	if d > CHECKPOINT_RADIUS:
 		return
 	last_checkpoint = next_checkpoint
+	passed_checkpoints += 1
+	var split := race_time - lap_start
+	splits.append(split)
+	var ref_index := splits.size() - 1
+	live_delta = split - float(best_splits[ref_index]) if ref_index < best_splits.size() else INF
 	if next_checkpoint == 0:
-		var lap_time := race_time - lap_start
+		last_lap = split
 		lap_start = race_time
-		if best_lap_session <= 0.0 or lap_time < best_lap_session:
-			best_lap_session = lap_time
+		lap_times.append(split)
+		if best_lap_session <= 0.0 or split < best_lap_session:
+			best_lap_session = split
+		var is_record := best_lap_record <= 0.0 or split < best_lap_record
+		if is_record:
+			best_splits = splits.duplicate()
+		splits.clear()
+		passed_checkpoints = 0
 		lap += 1
 		if lap > LAPS:
 			_finish()
 			return
-		hud.flash("LAP %d" % lap if lap < LAPS else "FINAL LAP", hud.format_time(lap_time))
+		var UI := preload("res://scripts/ui/ui_style.gd")
+		hud.race.announce("FINAL LAP" if lap == LAPS else "LAP %d" % lap,
+				UI.format_time(split) + ("   LAP RECORD" if is_record and best_lap_record > 0.0 else ""),
+				UI.RECORD if is_record and best_lap_record > 0.0 else UI.TEXT)
+		if is_record:
+			best_lap_record = split
+			_save_records()
+	else:
+		hud.race.show_split(passed_checkpoints, live_delta)
 	next_checkpoint = (next_checkpoint + 1) % world.checkpoints.size()
 	world.set_active_checkpoint(next_checkpoint)
 

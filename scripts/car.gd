@@ -45,6 +45,8 @@ var forward_speed := 0.0
 var grounded_wheels := 0
 var slide := 0.0      ## 0..1, how much the car is drifting
 var in_water := false
+var gear := "N"   ## display only: the drivetrain has no real gearbox
+var rpm := 0.0      ## 0..1, display only
 
 var _model: Node3D
 var _dust: Array[GPUParticles3D] = []
@@ -238,6 +240,7 @@ func _physics_process(delta: float) -> void:
 		w["spin"] += (v_long / wheel_radius) * delta
 
 	slide = slide_sum / 4.0
+	_update_dash(delta)
 	in_water = wet_count >= 2
 
 	# yaw damping keeps slides catchable; the handbrake switches it off
@@ -258,6 +261,32 @@ func _physics_process(delta: float) -> void:
 		_flip_time = 0.0
 
 	_update_visuals()
+
+
+const GEAR_SPEEDS := [0.0, 8.0, 15.0, 22.0, 29.0, 36.0, 60.0]  # m/s where each gear starts
+
+
+func _update_dash(delta: float) -> void:
+	var target := 0.12
+	if forward_speed < -0.6:
+		gear = "R"
+		target = 0.2 + 0.7 * clampf(-forward_speed / reverse_speed, 0.0, 1.0)
+	elif forward_speed < 0.6 and in_throttle < 0.05:
+		gear = "N"
+		target = 0.12
+	else:
+		var g := 1
+		while g < 6 and forward_speed >= GEAR_SPEEDS[g]:
+			g += 1
+		gear = str(g)
+		var lo: float = GEAR_SPEEDS[g - 1]
+		var hi: float = GEAR_SPEEDS[g]
+		target = 0.32 + 0.62 * clampf((forward_speed - lo) / (hi - lo), 0.0, 1.0)
+		if g == 1:
+			target = maxf(target, in_throttle * 0.55)
+		if grounded_wheels == 0:
+			target = maxf(target, 0.5 + 0.5 * in_throttle)
+	rpm = lerpf(rpm, target, 1.0 - exp(-9.0 * delta))
 
 
 func _update_visuals() -> void:

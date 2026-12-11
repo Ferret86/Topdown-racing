@@ -47,6 +47,7 @@ var _shot_dir := ""
 var _clock := 0.0
 var _career_money := 0
 var _career_deliveries := 0
+var _start_place := 0  # --start-place=<index>: where deliveries begin
 var _preview := false  # --ui screen preview: never touches the saved records
 
 
@@ -123,6 +124,10 @@ func _ready() -> void:
 			_autopilot = true
 			_shot_dir = arg.trim_prefix("--shots=")
 			_shots = [1.0, 10.0, 20.0, 30.0, 40.0, 50.0, 58.0]
+		elif arg.begins_with("--start-place="):
+			_start_place = int(arg.trim_prefix("--start-place="))
+		elif arg == "--no-ui":  # clean pictures of the world
+			hud.visible = false
 		elif arg.begins_with("--shot-times="):  # seconds at which --shots takes its pictures
 			_shots = Array(arg.trim_prefix("--shot-times=").split_floats(","))
 		elif arg.begins_with("--menu-shot="):
@@ -263,7 +268,7 @@ func _start_delivery() -> void:
 	hud.race.mode = "delivery"
 	hud.race.set_countdown(-1)
 	hud.show_race()
-	delivery.begin(0)
+	delivery.begin(_start_place)
 	cam.snap()
 
 

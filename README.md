@@ -12,7 +12,7 @@ and **Blender**. Sand dunes, a turquoise coast, dust plumes and tyre ruts that s
 
 ## Game modes
 
-**Deliveries** – pick up a contract at one of the eleven places on the map, haul it to its
+**Deliveries** – pick up a contract at one of the fifteen places on the map, haul it to its
 destination and park in the marked zone. Crates are real physics bodies on the load bed:
 they stay put if you drive cleanly and fly off in jumps, crashes and hard cornering
 (stacked loads of five or six crates pay more and are easier to lose). The payout depends
@@ -73,17 +73,21 @@ overwrites both.
 
 ## The world
 
-The world is 4 x 4 km for now and built to grow: it is cut into 256 m tiles and only the
+The world is 7 x 4 km for now and built to grow: it is cut into 256 m tiles and only the
 tiles within about 250 m of the car are loaded (8-12 at a time), decoded on worker threads.
 Memory and frame cost therefore stay the same however large the map becomes.
 
 ![World map](assets/world/overview.png)
 
 - `tools/build_world.py` evaluates terrain, roads and props tile by tile from functions of
-  (x, z); change `TILES_X` / `TILES_Z` to resize the world. 4 x 4 km takes about 10 s to
-  build and 5 MB on disk, so 20 x 20 km is roughly 4 minutes and 130 MB.
-- New regions are added as terrain functions in the generator plus their own ground shader
-  and props in `scripts/world.gd`.
+  (x, z); change `TILES_X` / `TILES_Z` to resize the world. 7 x 4 km takes about 20 s to
+  build and 9 MB on disk, so 20 x 20 km is roughly 5 minutes and 130 MB.
+- Regions: **Desert Coast** in the west, **Rock Coast** (cliffs, sea stacks, heavy surf) in
+  the east. A region is a weight function plus a terrain function in the generator; the
+  weight is stored in every tile's ground mask, and the ground and sea shaders blend by it.
+  The desert turns into heath over about a kilometre.
+
+![Rock coast](docs/screenshot_rock_coast.png)
 - When exporting the game, add `*.bin` to the export preset's non-resource include filter,
   otherwise `tiles.bin` is left out of the build.
 
@@ -94,6 +98,8 @@ godot -- --autopilot            # the car drives itself around the route
 godot -- --shots=/some/dir      # autopilot + timed screenshots, then quit
 godot -- --shot-times=2,9       # with --shots: seconds at which pictures are taken
 godot -- --delivery-test[=speed] # autopilot hauls contracts (m/s, default 17), logs results
+godot -- --start-place=12       # deliveries begin at this place (index in world.json)
+godot -- --no-ui                # hide all UI, for clean pictures
 godot -- --view=x,y,z,tx,ty,tz  # fixed camera at x,y,z looking at tx,ty,tz
 godot -- --ui=finish            # preview a UI screen: pause | finish | controls
 ```

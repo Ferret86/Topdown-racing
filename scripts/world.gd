@@ -316,14 +316,15 @@ func _decode_tile(key: Vector2i, full: bool) -> Dictionary:
 	d["lo"] = lo
 	d["hi"] = hi
 	d["height_img"] = Image.create_from_data(_n, _n, false, Image.FORMAT_RF, h.to_byte_array())
-	d["road_img"] = Image.create_from_data(_n, _n, false, Image.FORMAT_R8, raw.slice(count * 2, count * 3))
+	# ground mask: R = road, G = rock coast weight
+	d["mask_img"] = Image.create_from_data(_n, _n, false, Image.FORMAT_RG8, raw.slice(count * 2, count * 4))
 	# collider: the tile without its margin
 	var inner := PackedFloat32Array()
 	var side := tile_cells + 1
 	for row in side:
 		inner.append_array(h.slice((row + 1) * _n + 1, (row + 1) * _n + 1 + side))
 	d["collider"] = inner
-	var o := count * 3
+	var o := count * 4
 	d["water"] = raw[o] != 0
 	var counts := [raw.decode_u32(o + 1), raw.decode_u32(o + 5), raw.decode_u32(o + 9)]
 	o += 13
@@ -364,7 +365,8 @@ func _spawn_tile(key: Vector2i, d: Dictionary) -> void:
 	var height_tex := ImageTexture.create_from_image(d["height_img"])
 	var mat: ShaderMaterial = _sand_mat.duplicate()
 	mat.set_shader_parameter("height_tex", height_tex)
-	mat.set_shader_parameter("road_tex", ImageTexture.create_from_image(d["road_img"]))
+	var mask_tex := ImageTexture.create_from_image(d["mask_img"])
+	mat.set_shader_parameter("mask_tex", mask_tex)
 	mat.set_shader_parameter("tile_origin", origin)
 	var lo: float = d["lo"]
 	var hi: float = d["hi"]
@@ -392,12 +394,13 @@ func _spawn_tile(key: Vector2i, d: Dictionary) -> void:
 	if d["water"]:
 		var wm: ShaderMaterial = _water_mat.duplicate()
 		wm.set_shader_parameter("height_tex", height_tex)
+		wm.set_shader_parameter("mask_tex", mask_tex)
 		wm.set_shader_parameter("tile_origin", origin)
 		var sea := MeshInstance3D.new()
 		sea.mesh = _water_mesh
 		sea.material_override = wm
 		sea.position = centre
-		sea.custom_aabb = AABB(Vector3(-tile_size * 0.5, -2.0, -tile_size * 0.5), Vector3(tile_size, 4.0, tile_size))
+		sea.custom_aabb = AABB(Vector3(-tile_size * 0.5, -3.0, -tile_size * 0.5), Vector3(tile_size, 6.0, tile_size))
 		sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(sea)
 
@@ -547,6 +550,7 @@ func _setup_water() -> void:
 	var far_mat: ShaderMaterial = _water_mat.duplicate()
 	far_mat.set_shader_parameter("wave_scale", 0.0)
 	far_mat.set_shader_parameter("height_tex", ImageTexture.create_from_image(deep))
+	far_mat.set_shader_parameter("mask_tex", ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RG8)))
 	var far_plane := PlaneMesh.new()
 	far_plane.size = Vector2(tiles_x * tile_size + 4000.0, 2000.0)
 	var mid_x := (min_x + max_x) * 0.5

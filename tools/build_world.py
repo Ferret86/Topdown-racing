@@ -268,7 +268,7 @@ SITE_DEFS = [
     ("ironhaven", "IRONHAVEN DOCKS", -5400, _iron_z - 900, 1500, 700, 1.0, 1.0),
     ("ironhaven_works", "IRONHAVEN INDUSTRIAL", -4300, _iron_z - 2450, 1500, 800, 1.0, 1.0),
     ("airport", "ISLAND AIRPORT", -8400, _air_z - 1500, 2300, 750, 1.0, 1.0),
-    ("dusty_creek", "DUSTY CREEK", -6800, -5200, 780, 780, 0.96, 0.0),
+    ("dusty_creek", "DUSTY CREEK", -6800, -5200, 780, 780, 1.0, 0.0),
     ("frostpine", "FROSTPINE", 5600, 2300, 380, 320, 0.9, 0.5),
 ]
 SITES = [(sid, name) + G(x, z) + (rx, rz, flat, urban) for sid, name, x, z, rx, rz, flat, urban in SITE_DEFS]
@@ -290,9 +290,12 @@ def legacy_weight(X, Z, e):
             * (1.0 - smoothstep(2600.0, 3400.0, S)) * smoothstep(-900.0, -500.0, e))
 
 
+SITE_FADE = {"dusty_creek": 2.4}     # the prairie stays flat far around the town
+
+
 def site_weight(X, Z, site):
-    _sid, _name, sx, sz, rx, rz, _flat, _urban = site
-    return 1.0 - smoothstep(0.75, 1.25, np.hypot((X - sx) / rx, (Z - sz) / rz))
+    sid, _name, sx, sz, rx, rz, _flat, _urban = site
+    return 1.0 - smoothstep(0.75, SITE_FADE.get(sid, 1.25), np.hypot((X - sx) / rx, (Z - sz) / rz))
 
 
 def island_height(X, Z, e, road_w):
@@ -364,18 +367,38 @@ def _frame(sid, deg):
 
 DC, DC_DIR = _frame("dusty_creek", -40.0)
 DC_SITE = next(s for s in SITES if s[0] == "dusty_creek")
-# name, half width, paved, control points (u, v). Only the highway through town and the two
-# cross streets are paved; the rest is graded dirt.
+# name, half width, paved, control points (u, v). The highway, the streets round the
+# courthouse square and North Street are paved; the rest is graded dirt. Streets with more
+# than two control points are curves, so the blocks between them are not rectangles.
 DC_STREETS = [
-    ("MAIN STREET", 7.0, True, [(-560, 0), (560, 0)]),
-    ("2ND STREET", 4.5, True, [(-110, -240), (-110, 240)]),
-    ("3RD STREET", 4.5, True, [(110, -240), (110, 240)]),
-    ("NORTH ROAD", 3.5, False, [(-500, -140), (330, -140)]),
-    ("SOUTH ROAD", 3.5, False, [(-330, 140), (330, 140)]),
-    ("1ST STREET", 3.5, False, [(-330, -240), (-330, 240)]),
-    ("4TH STREET", 3.5, False, [(330, -140), (330, 250)]),
-    ("RANCH LANE", 3.0, False, [(330, -140), (350, -240), (415, -320), (440, -400)]),
+    ("MAIN STREET", 7.0, True, [(-640, 0), (640, 0)]),
+    ("2ND STREET", 4.4, True, [(-67, -262), (-67, 250)]),
+    ("3RD STREET", 4.4, True, [(67, -262), (67, 250)]),
+    ("COURT STREET", 4.4, True, [(-210, 118), (210, 118)]),
+    ("NORTH STREET", 4.4, True, [(-210, -100), (210, -100)]),
+    ("1ST STREET", 3.5, False, [(-215, -255), (-210, -100), (-210, 0), (-207, 118), (-222, 262)]),
+    ("4TH STREET", 3.5, False, [(214, -250), (210, -100), (210, 0), (213, 118), (203, 272)]),
+    ("5TH STREET", 3.5, False, [(335, -205), (333, -60), (330, 0), (330, 120), (300, 190), (290, 300)]),
+    ("WEST LANE", 3.5, False, [(-410, -170), (-402, -60), (-400, 0), (-395, 160), (-370, 290)]),
+    ("ELM STREET", 3.5, False, [(-410, -170), (-300, -188), (-215, -192), (0, -196), (214, -190), (335, -205)]),
+    ("PECAN STREET", 3.5, False, [(-395, 160), (-290, 196), (-210, 208), (-67, 216), (67, 213), (210, 204), (300, 190)]),
+    ("OAK STREET", 3.5, False, [(-210, -100), (-305, -104), (-402, -60)]),
+    ("COTTON STREET", 3.5, False, [(210, -100), (272, -104), (333, -60)]),
+    ("WILLOW STREET", 3.5, False, [(-207, 118), (-305, 124), (-395, 160)]),
+    ("SYCAMORE STREET", 3.5, False, [(213, 118), (272, 122), (330, 120)]),
+    ("HACKBERRY STREET", 3.0, False, [(-300, -188), (-305, -104), (-303, -52)]),
+    ("JUNIPER STREET", 3.0, False, [(-303, 52), (-305, 124), (-290, 196)]),
+    ("BLUEBONNET STREET", 3.0, False, [(272, -192), (272, -104), (270, -52)]),
+    ("SAGE STREET", 3.0, False, [(270, 56), (272, 122), (262, 197)]),
+    ("CACTUS STREET", 3.5, False, [(-222, 262), (-130, 296), (12, 300), (120, 292), (203, 272)]),
+    ("RIDGE ROAD", 3.5, False, [(-215, -255), (-100, -264), (0, -259), (110, -264), (214, -250)]),
+    ("MESQUITE LANE", 3.0, False, [(-395, 160), (-470, 150), (-545, 112)]),
+    ("ARROYO ROAD", 3.0, False, [(290, 300), (365, 335), (435, 300), (472, 222), (440, 150), (330, 120)]),
+    ("SALVAGE ROAD", 3.0, False, [(-410, -170), (-470, -186), (-528, -180)]),
+    ("LEASE ROAD", 3.0, False, [(0, 215), (12, 300), (20, 445)]),
+    ("RANCH LANE", 3.0, False, [(335, -205), (368, -295), (420, -350), (440, -400)]),
 ]
+STREET_ZONE = {"ARROYO ROAD": "trailer", "MESQUITE LANE": "outer", "LEASE ROAD": "outer", "RANCH LANE": "outer"}
 
 
 def _street_line(ctrl):
@@ -391,6 +414,7 @@ STREETS = [(name, half, _street_line(ctrl), paved) for name, half, paved, ctrl i
 _street_pts = lambda want: np.vstack([np.column_stack([pts, np.full(len(pts), half)])
                                       for _n, half, pts, paved in STREETS if paved == want])
 STREET_PTS, DIRT_PTS = _street_pts(True), _street_pts(False)
+GROUND = []     # painted ground of lots: (kind, quad, bounding box, winding); kind lawn, dirt or paved
 
 
 def _street_edge(X, Z, table):
@@ -406,32 +430,45 @@ def _street_edge(X, Z, table):
     return best.reshape(X.shape)
 
 
+def ground_inside(X, Z, kind):
+    """Signed distance into the nearest painted lot of a kind (positive inside, -99 far away)."""
+    out = np.full(X.shape, -99.0)
+    lo_x, hi_x, lo_z, hi_z = X.min() - 6.0, X.max() + 6.0, Z.min() - 6.0, Z.max() + 6.0
+    for k, q, (x0, z0, x1, z1), sgn in GROUND:
+        if k != kind or x1 < lo_x or x0 > hi_x or z1 < lo_z or z0 > hi_z:
+            continue
+        d = np.full(X.shape, 1e9)
+        for i in range(4):
+            a, b = q[i], q[(i + 1) % 4]
+            ex, ez = b[0] - a[0], b[1] - a[1]
+            d = np.minimum(d, sgn * (ex * (Z - a[1]) - ez * (X - a[0])) / max(math.hypot(ex, ez), 1e-6))
+        out = np.maximum(out, d)
+    return out
+
+
 def asphalt(X, Z):
-    """Paved streets as a distance field: 0.5 at the edge of the asphalt, rising to 1 four
+    """Paved ground as a distance field: 0.5 at the edge of the asphalt, rising to 1 four
     metres inside and falling to 0 four metres outside. Stored like this, the edge the
     shader cuts at 0.5 stays straight however the street lies on the grid."""
-    return np.clip(0.5 - _street_edge(X, Z, STREET_PTS) / 8.0, 0.0, 1.0)
+    return np.clip(0.5 + np.maximum(-_street_edge(X, Z, STREET_PTS), ground_inside(X, Z, "paved")) / 8.0, 0.0, 1.0)
 
 
-YARD_RADIUS = {"wreck": 5.0, "windmill": 7.0, "pumpjack": 8.0, "gas_station": 16.0, "barn": 16.0, "garage": 16.0,
-               "feed_store": 15.0, "grain_elevator": 22.0, "bbq": 11.0}
-NO_YARD = ("tree", "fence", "ranch_gate", "pickup")
-NO_DRIVE = ("wreck", "windmill", "pumpjack", "water_tower")
+def lawns(X, Z):
+    return np.clip(ground_inside(X, Z, "lawn") / 1.5 + 0.5, 0.0, 1.0)
+
+
+YARD_BLOB = {"pumpjack": 8.0, "windmill": 7.0, "water_tower": 9.0}
 
 
 def yards(X, Z):
-    """Bare, trodden earth: the dirt streets of a town, the ground around its buildings and
-    their drives (0..1)."""
+    """Bare, trodden earth: the dirt streets of a town, yards, drives and car parks (0..1)."""
     out = 0.95 * (1.0 - smoothstep(-0.5, 1.5, _street_edge(X, Z, DIRT_PTS)))
-    for model, bx, bz, yaw, _scale in TOWN_BUILDINGS:
-        if model.startswith(NO_YARD) or abs(bx - X.mean()) > np.ptp(X) / 2 + 30.0 or abs(bz - Z.mean()) > np.ptp(Z) / 2 + 30.0:
-            continue
-        r = YARD_RADIUS.get(model, 10.0)
-        out = np.maximum(out, 0.85 * (1.0 - smoothstep(r * 0.55, r * 1.25, np.hypot(X - bx, Z - bz))))
-        if model not in NO_DRIVE:       # the drive, towards the street
-            for k in (7.0, 12.0, 17.0):
-                dx, dz = bx + math.sin(yaw) * k, bz + math.cos(yaw) * k
-                out = np.maximum(out, 0.8 * (1.0 - smoothstep(2.0, 5.5, np.hypot(X - dx, Z - dz))))
+    out = np.maximum(out, 0.9 * np.clip(ground_inside(X, Z, "dirt") / 1.5 + 0.5, 0.0, 1.0))
+    for row in TOWN_BUILDINGS:
+        model, bx, bz = row[0], row[1], row[2]
+        if model in YARD_BLOB and abs(bx - X.mean()) < np.ptp(X) / 2 + 30.0 and abs(bz - Z.mean()) < np.ptp(Z) / 2 + 30.0:
+            r = YARD_BLOB[model]
+            out = np.maximum(out, 0.85 * (1.0 - smoothstep(r * 0.55, r * 1.25, np.hypot(X - bx, Z - bz))))
     return out
 
 
@@ -440,138 +477,607 @@ def in_town(px, pz):
     return np.hypot((px - DC_SITE[2]) / DC_SITE[4], (pz - DC_SITE[3]) / DC_SITE[5]) < 0.92
 
 
+# homes: model -> (width along the street, depth, weight in town, on the edge, in the trailer park)
+HOMES = {
+    "house_a": (10.0, 10.0, 3, 2, 0), "house_a2": (10.0, 10.0, 3, 2, 0), "house_a3": (10.0, 10.0, 2, 1, 0),
+    "house_b": (8.5, 10.5, 1, 2, 0), "house_c": (10.0, 7.5, 2, 2, 2),
+    "house_d": (23.5, 9.0, 2, 2, 0), "house_d2": (22.5, 9.0, 2, 1, 0), "house_d3": (21.5, 9.5, 2, 1, 0),
+    "house_e": (6.5, 14.0, 3, 0, 1), "house_e2": (6.5, 13.5, 3, 0, 1), "house_e3": (7.0, 12.5, 2, 1, 2),
+    "house_f": (12.0, 11.0, 2, 2, 0), "house_f2": (12.5, 11.5, 2, 2, 0), "house_f3": (11.5, 10.5, 2, 1, 0),
+    "house_g": (9.5, 12.5, 1, 3, 0), "house_g2": (9.0, 11.0, 1, 2, 0),
+    "house_h": (8.0, 8.5, 3, 1, 1), "house_h2": (16.0, 8.5, 2, 1, 0),
+    "double_wide": (15.5, 10.0, 1, 2, 9), "trailer": (12.5, 6.5, 1, 1, 14), "trailer2": (12.5, 6.5, 1, 1, 14),
+}
+SIDE_PORT = ("house_d", "house_d2", "house_d3", "house_h2")      # carport or garage on the model's +X side
+SHOPS = {"shop_saloon": (10, 14), "shop_bank": (12, 13), "shop_post": (10, 12), "shop_hardware": (13, 16),
+         "shop_cafe": (8, 11), "shop_barber": (6, 10), "shop_pharmacy": (9, 13), "shop_cinema": (12, 18),
+         "shop_hotel": (14, 14), "shop_sheriff": (9, 11), "shop_laundry": (9, 11), "shop_liquor": (8, 10),
+         "shop_parts": (12, 12), "shop_dollar": (16, 14), "shop_bar": (12, 10), "shop_thrift": (8, 12),
+         "shop_empty": (8, 12), "shop_empty2": (10, 13), "shop_market": (15, 15), "shop_office": (7, 11),
+         "fire_station": (14, 14)}
+VEHICLES = ["pickup", "pickup2", "pickup3", "sedan", "sedan2", "sedan3", "sedan4", "pickup", "pickup2"]
+
+
 def _layout_dusty_creek():
     trng = np.random.default_rng(SEED + 31)
-    used, out, lots = [], [], []      # used: (x, z, radius)
+    out, lots, quads = [], [], []
+    U = trng.uniform
+    pick = lambda seq: seq[int(trng.integers(0, len(seq)))]
 
-    def other_street(x, z, own):
-        return min(float(np.hypot(pts[:, 0] - x, pts[:, 1] - z).min()) - half
-                   for i, (_n, half, pts, _p) in enumerate(STREETS) if i != own)
+    def add(model, x, z, yaw, scale=1.0, sx=1.0):
+        out.append([model, float(x), float(z), float(yaw), float(scale), float(sx)])
 
-    def free(x, z, r):
-        return all(math.hypot(x - ux, z - uz) > r + ur for ux, uz, ur in used)
-
-    def put(model, u, v, face, r, scale=1.0):
+    def put(model, u, v, face=(0, 1), scale=1.0):
         x, z = DC(u, v)
         dx, dz = DC_DIR(*face)
-        used.append((x, z, r))
-        out.append([model, x, z, math.atan2(dx, dz), scale])
+        add(model, x, z, math.atan2(dx, dz), scale)
 
     def lot(pid, name, u, v, face):
         x, z = DC(u, v)
         dx, dz = DC_DIR(*face)
-        used.append((x, z, 9.0))
         lots.append((pid, "lot", name, (x, z), None, math.degrees(math.atan2(-dx, -dz))))
 
-    def fence(u0, v0, u1, v1, gap=None):
-        """Barbed wire in 12 m panels; `gap` (from, to in metres along the line) is left open."""
-        length = math.hypot(u1 - u0, v1 - v0)
-        du, dv = (u1 - u0) / length, (v1 - v0) / length
-        n = max(1, round(length / 12.0))
+    # ---- parcels: convex quads that may not overlap each other or a street
+    def inside(q, pts):
+        pos, neg = np.ones(len(pts), bool), np.ones(len(pts), bool)
+        for i in range(4):
+            a, b = q[i], q[(i + 1) % 4]
+            c = (b[0] - a[0]) * (pts[:, 1] - a[1]) - (b[1] - a[1]) * (pts[:, 0] - a[0])
+            pos &= c >= 0.0
+            neg &= c <= 0.0
+        return pos | neg
+
+    def grid(q, n=5):
+        t = np.linspace(0.0, 1.0, n)
+        a, c = np.meshgrid(t, t)
+        a, c = a.ravel()[:, None], c.ravel()[:, None]
+        front, back = q[0] + (q[1] - q[0]) * a, q[3] + (q[2] - q[3]) * a
+        return front + (back - front) * c
+
+    def winding(q):
+        return np.sign(sum(q[i][0] * q[(i + 1) % 4][1] - q[(i + 1) % 4][0] * q[i][1] for i in range(4)))
+
+    def clear(q, own=-1):
+        cr = [(q[(i + 1) % 4][0] - q[i][0]) * (q[(i + 2) % 4][1] - q[(i + 1) % 4][1])
+              - (q[(i + 1) % 4][1] - q[i][1]) * (q[(i + 2) % 4][0] - q[(i + 1) % 4][0]) for i in range(4)]
+        if not (all(c > 0 for c in cr) or all(c < 0 for c in cr)):
+            return False
+        pts = grid(q)
+        if not in_town(pts[:, 0], pts[:, 1]).all():
+            return False
+        for i, (_n, half, line, _p) in enumerate(STREETS):
+            d = np.sqrt(((pts[:, None, :] - line[None, ::2, :]) ** 2).sum(axis=2)).min()
+            if d < half + (0.8 if i == own else 2.0):
+                return False
+        c0, r0 = q.mean(axis=0), np.hypot(*(q - q.mean(axis=0)).T).max()
+        for q2, c2, r2 in quads:
+            if math.hypot(c0[0] - c2[0], c0[1] - c2[1]) < r0 + r2 and (inside(q2, pts).any() or inside(q, grid(q2, 4)).any()):
+                return False
+        return True
+
+    def reserve(q, ground=None):
+        q = np.asarray(q, dtype=np.float64)
+        quads.append((q, q.mean(axis=0), np.hypot(*(q - q.mean(axis=0)).T).max()))
+        if ground:
+            paint(q, ground)
+        return q
+
+    def paint(q, kind):
+        q = np.asarray(q, dtype=np.float64)
+        GROUND.append((kind, q, (q[:, 0].min(), q[:, 1].min(), q[:, 0].max(), q[:, 1].max()), winding(q)))
+
+    def rect(u0, v0, u1, v1):
+        return np.array([DC(u0, v0), DC(u1, v0), DC(u1, v1), DC(u0, v1)])
+
+    def fence(p0, p1, model, gap=None):
+        """A fence between two points; panels are stretched to fit. `gap`: metres left open."""
+        p0, p1 = np.asarray(p0, dtype=np.float64), np.asarray(p1, dtype=np.float64)
+        length = math.hypot(*(p1 - p0))
+        if length < 1.5:
+            return
+        panel = 12.0 if model == "fence" else 6.0
+        d = (p1 - p0) / length
+        n = max(1, round(length / panel))
         for i in range(n):
-            t = (i + 0.5) * length / n
-            if gap and gap[0] < t < gap[1]:
+            t0, t1 = i * length / n, (i + 1) * length / n
+            if gap and t0 < gap[1] and t1 > gap[0]:
                 continue
-            put("fence", u0 + du * t, v0 + dv * t, (-dv, du), 0.5, length / n / 12.0)
+            c = p0 + d * (t0 + t1) / 2
+            add(model, c[0], c[1], math.atan2(-d[1], d[0]), 1.0, (length / n) / panel)
 
-    def pasture(u0, v0, u1, v1, gate_side=None):
-        fence(u0, v0, u1, v0, (20.0, 34.0) if gate_side == "n" else None)
-        fence(u1, v0, u1, v1)
-        fence(u1, v1, u0, v1, (20.0, 34.0) if gate_side == "s" else None)
-        fence(u0, v1, u0, v0, (20.0, 34.0) if gate_side == "w" else None)
+    def fence_uv(pts, model, closed=True, gap=None):
+        w = [np.array(DC(u, v)) for u, v in pts]
+        for i in range(len(w) if closed else len(w) - 1):
+            fence(w[i], w[(i + 1) % len(w)], model, gap if i == 0 else None)
 
-    # the highway through town, placed by hand
-    put("gas_station", -430, 27, (0, -1), 13)
-    put("garage", -215, -21, (0, 1), 10)
-    lot("dc_garage", "DUSTY CREEK GARAGE", -197, -15.0, (0, 1))
-    put("feed_store", -40, -22.5, (0, 1), 11)
-    lot("dc_feed", "FEED & SUPPLY", -60, -15.0, (0, 1))
-    put("diner", -25, 22, (0, -1), 9)
-    lot("dc_diner", "CREEK DINER", -5, 15.0, (0, -1))
-    put("store", 45, -20.5, (0, 1), 8)
-    lot("dc_store", "GENERAL STORE", 61, -15.0, (0, 1))
-    put("bbq", 62, 22, (0, -1), 9)
-    put("church", 215, 30, (0, -1), 11)
-    put("water_tower", 160, -80, (0, 1), 7)
-    put("grain_elevator", 440, -42, (0, 1), 19)
-    for model, u, v, face in (("pickup", -20, -11.5, (1, 0)), ("pickup2", 76, 12.0, (-1, 0)), ("pickup3", -47, 12.0, (1, 0)),
-                              ("pickup2", 236, 13.0, (1, 0)), ("pickup", -236, -12.0, (-1, 0)), ("pickup3", 418, -20.0, (0.3, 1))):
-        put(model, u, v, face, 3.2)
+    def cars(u0, u1, v, face, chance=0.6, step=2.7, models=VEHICLES):
+        for k in range(int(abs(u1 - u0) / step)):
+            if trng.random() < chance:
+                put(pick(models), u0 + (k + 0.5) * step * (1 if u1 > u0 else -1), v + U(-0.3, 0.3), face if trng.random() < 0.6 else (-face[0], -face[1]))
 
-    # the Miller ranch at the end of Ranch Lane
-    put("barn", 486, -432, (-1, 0), 12)
-    put("house_a2", 396, -432, (1, 0), 9)
-    lot("dc_farm", "MILLER RANCH", 440, -428, (0, 1))
+    def herd(u0, v0, u1, v1, n, models):
+        for _ in range(n):
+            a = U(0, math.tau)
+            put(pick(models), U(u0 + 4, u1 - 4), U(v0 + 4, v1 - 4), (math.cos(a), math.sin(a)), U(0.9, 1.15))
+
+    def scrub(u0, v0, u1, v1, n, models=("tree_mesquite", "p_bush2", "p_weeds", "tree_cactus", "p_tumbleweed", "tree_yucca")):
+        for _ in range(n):
+            a = U(0, math.tau)
+            put(pick(models), U(u0, u1), U(v0, v1), (math.cos(a), math.sin(a)), U(0.8, 1.3))
+
+    # ================= downtown: rows of storefronts on the highway and round the square
+    order = list(SHOPS)
+    trng.shuffle(order)
+    state = {"i": 0}
+
+    def row(o, along, length, face, back=30.0, spread=False):
+        """Shops wall to wall from `o` along `along`; `face` is the way they look."""
+        s, misses = 0.0, 0
+        while misses < len(order):
+            model = order[state["i"] % len(order)]
+            state["i"] += 1
+            w, d = SHOPS[model]
+            if s + w > length:
+                misses += 1
+                continue
+            misses = 0
+            c = s + w / 2
+            put(model, o[0] + along[0] * c - face[0] * d / 2, o[1] + along[1] * c - face[1] * d / 2, face)
+            # behind the shop: bins, crates, a parked car now and then
+            bu, bv = o[0] + along[0] * c - face[0] * (d + 2.0), o[1] + along[1] * c - face[1] * (d + 2.0)
+            if trng.random() < 0.6:
+                put(pick(["dumpster", "p_pallets", "p_drums", "p_tires", "p_ac", "p_trash2"]), bu + along[0] * U(-2, 2), bv + along[1] * U(-2, 2), along)
+            if trng.random() < 0.4:
+                put(pick(VEHICLES), bu - face[0] * 5.0 + along[0] * U(-1, 1), bv - face[1] * 5.0 + along[1] * U(-1, 1), along)
+            # on the pavement in front
+            fu, fv = o[0] + along[0] * c + face[0] * 1.2, o[1] + along[1] * c + face[1] * 1.2
+            if trng.random() < 0.55:
+                put(pick(["p_bench", "p_planter", "p_trash", "p_newsbox", "p_planter", "p_hydrant"]),
+                    fu + along[0] * U(-w / 3, w / 3) + face[0] * 1.2, fv + along[1] * U(-w / 3, w / 3) + face[1] * 1.2,
+                    (-face[0], -face[1]))
+            s += w + (U(3.0, 9.0) if spread else 0.0 if trng.random() < 0.8 else 1.4)
+        e = (o[0] + along[0] * length, o[1] + along[1] * length)
+        b0, b1 = (o[0] - face[0] * back, o[1] - face[1] * back), (e[0] - face[0] * back, e[1] - face[1] * back)
+        reserve([DC(*o), DC(*e), DC(*b1), DC(*b0)], "dirt")
+
+    F1 = 10.4       # facade line from the centre of the highway
+    F2 = 7.8        # ... of a paved side street
+    for u0, u1 in ((-150, -75), (-59, 59), (75, 150)):
+        row((u0, -F1), (1, 0), u1 - u0, (0, 1))
+    for u0, u1 in ((-150, -75), (75, 150)):
+        row((u0, F1), (1, 0), u1 - u0, (0, -1), back=20.0)
+    row((-67 - F2, 34), (0, 1), 76, (1, 0))               # west side of the square
+    row((67 + F2, 34), (0, 1), 76, (-1, 0))               # east side
+    row((-59, 118 + F2), (1, 0), 118, (0, -1))            # south side, on Court Street
+
+    # the courthouse square
+    reserve(rect(-61, 8.5, 61, 112.5), "lawn")
+    put("courthouse", 0, 64, (0, -1))
+    paint(rect(-3.5, 9, 3.5, 50), "dirt")
+    put("flagpole", -13, 30)
+    put("monument", 13, 30)
+    put("gazebo", -38, 86)
+    for u in range(-52, 53, 26):
+        for v in (15, 106):
+            put("tree_oak0", u + U(-2, 2), v + U(-1, 1), (1, 0), U(1.0, 1.4))
+    for v in range(36, 100, 22):
+        for u in (-54, 54):
+            put("tree_oak0", u + U(-1, 1), v + U(-2, 2), (1, 0), U(1.0, 1.4))
+    for u, v, f in ((-8, 22, (1, 0)), (8, 22, (-1, 0)), (-30, 80, (1, 0)), (-38, 76, (0, 1)), (30, 40, (0, -1)), (36, 92, (-1, 0))):
+        put("p_bench", u, v, f)
+    for u, v in ((-20, 46), (20, 46), (-26, 100), (26, 100), (40, 70)):
+        put("p_flowers", u, v, (0, -1))
+    put("p_picnic", 34, 84)
+    put("p_picnic", 42, 90, (1, 0.4))
+    # street furniture of the core
+    for u in range(-140, 141, 28):
+        if abs(abs(u) - 67) > 9:
+            put("street_lamp", u, -7.7, (0, 1))
+            put("street_lamp", u + 14, 7.7, (0, -1))
+    for u in (-78, 78):
+        put("p_crosswalk", u, 0, (1, 0))
+    for u, half in ((-67, 4.4), (67, 4.4), (-210, 3.5), (210, 3.5), (330, 3.5), (-400, 3.5)):
+        put("stop_sign", u - half - 1.3, -9.2, (0, -1))
+        put("stop_sign", u + half + 1.3, 9.2, (0, 1))
+    for u0, u1, v, f in ((-140, -76, -5.9, (1, 0)), (-58, 58, -5.9, (1, 0)), (76, 140, -5.9, (1, 0)),
+                         (-140, -76, 5.9, (-1, 0)), (76, 140, 5.9, (-1, 0))):
+        for k in range(int((u1 - u0) / 6.5)):
+            if trng.random() < 0.3:
+                put(pick(VEHICLES), u0 + (k + 0.5) * 6.5, v, f)
+    put("police_car", -63.0, 40, (0, 1))
+    for u in range(-195, 196, 46):                     # power line along North Street and Court Street
+        put("power_pole", u, -100 - 6.4, (0, 1))
+        put("power_pole", u + 20, 118 + 6.4, (0, 1))
+    for u in list(range(-620, -160, 52)) + list(range(180, 630, 52)):   # ... and along the highway
+        put("power_pole", u, -9.6, (0, 1))
+
+    # ================= the highway strip west of the core
+    reserve(rect(-393, -8.5, -332, -46), "dirt")
+    row((-328, -F1), (1, 0), 108, (0, 1), back=26.0, spread=True)
+    put("garage", -362, -21)
+    lot("dc_garage", "DUSTY CREEK GARAGE", -343, -15.0, (0, 1))
+    for u in (-388, -382, -376):
+        put("wreck", u, -34 + U(-2, 2), (U(-1, 1), 1))
+    put("p_tires", -350, -30)
+    put("p_drums", -371, -30)
+    reserve(rect(-507, -8.5, -407, -54), "paved")
+    put("motel", -458, -40)
+    put("p_parking", -462, -27)
+    put("p_parking", -445, -27)
+    cars(-470, -438, -27, (0, 1), 0.55)
+    scrub(-505, -52, -410, -46, 6, ("tree_yucca", "p_bush", "tree_cactus"))
+    put("billboard", -600, -26, (-1, 0.25))
+    reserve(rect(-393, 8.5, -294, 46), "dirt")
+    reserve(rect(-276, 8.5, -217, 40), "dirt")
+    row((-292, F1), (1, 0), 14, (0, -1), back=24.0)
+    put("shop_dollar", -352, F1 + 7, (0, -1))
+    paint(rect(-338, 9, -296, 34), "paved")
+    put("p_parking", -318, 14, (0, -1))
+    put("p_parking", -318, 28, (0, -1))
+    cars(-326, -310, 14, (0, 1), 0.6)
+    cars(-326, -310, 28, (0, 1), 0.4)
+    put("store", -262, 14.6, (0, -1))
+    lot("dc_store", "GENERAL STORE", -238, 15.5, (0, -1))
+    put("pickup2", -278, 14, (0, 1))
+    put("dumpster", -364, 36, (1, 0))
+    reserve(rect(-482, 8.5, -407, 52), "paved")
+    put("gas_station", -445, 27, (0, -1))
+    put("pickup3", -448, 17.5, (1, 0))
+    put("p_trash", -438, 30)
+    put("propane", -470, 40, (0, 1))
+    reserve(rect(-592, 8.5, -498, 52), "dirt")
+    put("shop_bar", -545, F1 + 5, (0, -1))
+    cars(-585, -556, 30, (0, 1), 0.7, 3.0, ["pickup", "pickup2", "pickup3"])
+    cars(-532, -505, 16, (0, 1), 0.6, 3.0, ["pickup", "pickup2", "pickup3", "sedan4"])
+    put("p_drums", -552, 28)
+    put("dumpster", -538, 30, (1, 0))
+
+    # ================= ... and east of it
+    reserve(rect(215, -8.5, 325, -46), "dirt")
+    put("feed_store", 246, -22.5)
+    lot("dc_feed", "FEED & SUPPLY", 270, -15.0, (0, 1))
+    put("pickup", 238, -11.8, (1, 0))
+    put("hay_stack", 228, -36, (1, 0))
+    put("hay_bale", 233, -40, (0.3, 1))
+    put("p_pallets", 258, -34)
+    put("stock_trailer", 290, -34, (1, 0.1))
+    put("shop_market", 303, -F1 - 7.5, (0, 1))
+    reserve(rect(385, -8.5, 500, -72), "dirt")
+    row((338, -F1), (1, 0), 44, (0, 1), back=26.0, spread=True)
+    for k in range(12):
+        put(pick(["p_pallets", "p_drums", "p_tires", "hay_bale", "p_weeds", "p_tumbleweed", "water_tank"]), U(390, 496), U(-70, -56), (U(-1, 1), 1))
+    put("grain_elevator", 440, -42)
+    put("flatbed", 405, -22, (1, 0))
+    put("pickup3", 470, -18, (0.3, 1))
+    put("tractor", 398, -50, (1, 0.3))
+    reserve(rect(215, 8.5, 325, 50), "dirt")
+    put("diner", 262, 23, (0, -1))
+    lot("dc_diner", "CREEK DINER", 232, 15.5, (0, -1))
+    paint(rect(246, 9, 296, 18.5), "paved")
+    put("p_parking", 271, 13.5, (0, -1))
+    cars(263, 290, 13.5, (0, 1), 0.6)
+    put("dumpster", 272, 32, (1, 0))
+    put("bbq", 310, 26, (0, -1))
+    put("pickup2", 318, 38, (1, 0))
+    reserve(rect(338, 8.5, 412, 82), "lawn")
+    put("church", 372, 36, (0, -1))
+    for k, (u, v) in enumerate(((352, 62), (366, 62), (380, 62), (394, 62), (352, 73), (366, 73), (380, 73), (394, 73))):
+        put("graves", u, v - 4, (0, -1) if k % 2 else (0, 1))
+    fence_uv([(344, 52), (404, 52), (404, 80), (344, 80)], "fence_iron", gap=(26.0, 32.0))
+    put("tree_oak0", 348, 20, (1, 0), 1.2)
+    put("tree_oak1", 398, 24, (1, 0), 1.1)
+    paint(rect(382, 9, 410, 20), "paved")
+    put("p_parking", 396, 14.5, (0, -1))
+    cars(384, 408, 14.5, (0, 1), 0.5)
+    reserve(rect(420, 8.5, 565, 76), "dirt")
+    row((568, F1), (1, 0), 40, (0, -1), back=24.0, spread=True)
+    for k in range(10):
+        put(pick(["p_pallets", "p_drums", "p_weeds", "p_tumbleweed", "p_tires", "stock_trailer"]), U(424, 560), U(64, 74), (U(-1, 1), 1))
+    put("gin", 478, 42, (0, -1))
+    lot("dc_gin", "COTTON GIN", 436, 16.0, (0, -1))
+    for k in range(7):
+        put("cotton_module" if k % 3 else "cotton_module2", 515 + k * 6.0, 28 + U(-1.5, 1.5), (0.05, 1))
+    for k in range(4):
+        put("cotton_module", 520 + k * 6.0, 58 + U(-1.5, 1.5), (0.05, 1))
+    put("flatbed", 455, 66, (1, 0))
+    put("tractor", 500, 68, (-1, 0.3))
+    put("billboard", 612, 26, (1, -0.25))
+
+    # ================= school and football field, north of North Street
+    reserve(rect(-61, -105.5, 61, -187), "lawn")
+    put("school", -8, -142)
+    lot("dc_school", "DUSTY CREEK SCHOOL", 46, -118, (0, 1))
+    paint(rect(-58, -108, -26, -128), "paved")
+    put("p_parking", -42, -112.5)
+    put("p_parking", -42, -123.5)
+    cars(-50, -34, -112.5, (0, 1), 0.5)
+    put("school_bus", -20, -114, (1, 0))
+    put("school_bus", -52, -140, (0, 1))
+    paint(rect(-58, -160, -34, -182), "paved")
+    put("basketball", -46, -161, (0, -1))
+    put("basketball", -46, -181, (0, 1))
+    put("p_swing", 40, -168)
+    put("p_swing", 50, -160, (1, 0))
+    put("p_bench", 34, -160, (1, 0))
+    for u in (-24, -10, 6):
+        put("tree_oak0", u, -176 + U(-3, 3), (1, 0), U(0.9, 1.3))
+    reserve(rect(-203, -105.5, -73, -187.5), "lawn")
+    put("p_field_lines", -138, -146)
+    put("bleachers", -138, -117.5, (0, -1))
+    put("bleachers", -138, -174.5, (0, 1))
+    for u in (-196, -80):
+        put("light_mast", u, -116, (0, -1))
+        put("light_mast", u, -176, (0, 1))
+    put("goal_post", -138 - 53, -146, (1, 0))
+    put("goal_post", -138 + 53, -146, (-1, 0))
+    put("scoreboard", -78, -128, (-1, 0))
+    fence_uv([(-202, -107), (-74, -107), (-74, -186), (-202, -186)], "fence_chain", gap=(60.0, 68.0))
+    reserve(rect(110, -128, 150, -172), "dirt")
+    put("water_tower", 130, -150)
+    fence_uv([(118, -138), (142, -138), (142, -162), (118, -162)], "fence_chain", gap=(9.0, 15.0))
+
+    # ================= the edge of town
+    # Miller ranch at the end of Ranch Lane
+    reserve(rect(372, -408, 612, -470), "dirt")
+    reserve(rect(470, -392, 612, -258))
+    put("barn", 486, -436, (-1, 0))
+    put("house_g", 396, -436, (1, 0))
+    lot("dc_farm", "MILLER RANCH", 440, -430, (0, 1))
     lane = STREETS[-1][2]
-    gi = len(lane) - 32
-    gx, gz = lane[gi]
-    out.append(["ranch_gate", gx, gz, math.atan2(lane[gi + 1][0] - gx, lane[gi + 1][1] - gz), 1.0])
-    pasture(480, -385, 600, -265, "w")
-    put("windmill", 530, -330, (0, 1), 7)
-    put("pickup", 425, -412, (-0.3, 1), 3.2)
+    gi = len(lane) - 26
+    add("ranch_gate", lane[gi][0], lane[gi][1], math.atan2(lane[gi + 1][0] - lane[gi][0], lane[gi + 1][1] - lane[gi][1]))
+    fence_uv([(478, -388), (604, -388), (604, -264), (478, -264)], "fence", gap=(118.0, 126.0))
+    put("windmill", 530, -330)
+    put("trough", 536, -322)
+    herd(480, -386, 602, -266, 12, ["p_cow", "p_cow", "p_cow2", "p_cow3", "p_longhorn"])
+    put("pickup", 425, -416, (-0.3, 1))
+    put("tractor", 466, -452, (1, 0.2))
+    put("stock_trailer", 520, -440, (1, 0))
+    put("hay_stack", 508, -452, (1, 0))
+    put("hay_stack", 514, -452, (1, 0))
+    for k in range(4):
+        put("hay_bale", 540 + k * 2.4, -455 + U(-1, 1), (U(-0.2, 0.2), 1))
+    put("propane", 384, -428, (1, 0))
+    put("water_tank", 404, -452)
+    put("tree_oak1", 380, -446, (1, 0), 1.3)
+    put("tree_mesquite", 410, -418, (1, 0), 1.2)
+    # salvage yard
+    reserve(rect(-545, -192, -425, -282), "dirt")
+    put("trailer2", -520, -205, (0, 1))
+    lot("dc_salvage", "CREEK SALVAGE", -470, -203, (0, 1))
+    for r in range(4):
+        for k in range(11):
+            if trng.random() < 0.72:
+                put(pick(["wreck", "wreck", "wreck", "sedan4", "p_tires"]), -538 + k * 9.6 + U(-1, 1), -226 - r * 13.0 + U(-1.5, 1.5),
+                    (U(-0.3, 0.3), 1 if r % 2 else -1))
+    put("p_drums", -500, -208)
+    put("p_pallets", -492, -212)
+    put("flatbed", -440, -208, (1, 0.1))
+    fence_uv([(-544, -194), (-426, -194), (-426, -281), (-544, -281)], "fence_wood", gap=(64.0, 84.0))
+    # rodeo ground
+    reserve(rect(-400, 296, -262, 392), "dirt")
+    ring = [(-382, 318), (-374, 308), (-304, 308), (-296, 318), (-296, 350), (-304, 360), (-374, 360), (-382, 350)]
+    fence_uv(ring, "fence_pipe")
+    put("rodeo_chutes", -339, 363.5, (0, -1))
+    put("bleachers", -339, 300.5, (0, 1))
+    herd(-378, 312, -300, 356, 3, ["p_longhorn", "p_horse", "p_horse2"])
+    cars(-290, -268, 318, (0, 1), 0.7, 3.2, ["pickup", "pickup2", "pickup3"])
+    cars(-290, -268, 340, (0, 1), 0.5, 3.2, ["pickup", "pickup3", "stock_trailer"])
+    put("stock_trailer", -390, 378, (1, 0))
+    put("trough", -372, 372)
+    put("light_mast", -386, 304, (0.7, 0.7))
+    put("light_mast", -292, 364, (-0.7, -0.7))
+    # longhorn pasture on Mesquite Lane
+    reserve(rect(-565, 172, -432, 300))
+    fence_uv([(-562, 175), (-435, 175), (-435, 297), (-562, 297)], "fence", gap=(30.0, 40.0))
+    put("windmill", -500, 240, (1, 0))
+    put("trough", -492, 247)
+    herd(-560, 177, -437, 295, 14, ["p_longhorn", "p_longhorn", "p_cow", "p_cow3", "p_horse"])
+    put("hay_bale", -520, 200, (1, 0.3))
+    put("hay_bale", -470, 270, (0.2, 1))
+    scrub(-560, 180, -440, 292, 7, ("tree_mesquite", "p_bush2", "tree_cactus"))
+    # oil lease south of town
+    reserve(rect(-150, 345, 190, 480))
+    for u, v in ((-110, 372), (-34, 410), (64, 378), (150, 420), (26, 462)):
+        a = U(0, math.tau)
+        put("pumpjack", u, v, (math.cos(a), math.sin(a)))
+        paint(rect(u - 7, v - 7, u + 7, v + 7), "dirt")
+    for k in range(3):
+        put("water_tank", 34 + k * 3.4, 404)
+    paint(rect(28, 396, 48, 412), "dirt")
+    put("pickup3", 30, 420, (1, 0.2))
+    scrub(-145, 350, 185, 476, 22)
+    put("windmill", 525, -150, (0, 1))
 
-    # salvage yard on the north road
-    put("trailer2", -455, -172, (0, 1), 7)
-    lot("dc_salvage", "CREEK SALVAGE", -415, -151.5, (0, 1))
-    for _ in range(10):
-        u, v = trng.uniform(-495, -385), trng.uniform(-262, -200)
-        if free(*DC(u, v), 4.0):
-            a = trng.uniform(0, math.tau)
-            put("wreck", u, v, (math.cos(a), math.sin(a)), 3.2)
-    fence(-505, -272, -375, -272)
-    fence(-505, -272, -505, -160)
-    fence(-375, -272, -375, -190)
+    # ================= homes: parcels of every size and shape along all streets
+    def fill(q, zone):
+        A, B, C, D = q
+        F, dl, dr = math.hypot(*(B - A)), math.hypot(*(D - A)), math.hypot(*(C - B))
+        dep = min(dl, dr)
+        tdir = (B - A) / F
+        ndir = (D - A) / dl + (C - B) / dr
+        ndir /= math.hypot(*ndir)
+        yaw0 = math.atan2(-ndir[0], -ndir[1])
 
-    # a second pasture, a lone windmill and the oil patch south of town
-    pasture(-520, 175, -390, 290, "n")
-    put("windmill", -470, 240, (1, 0), 7)
-    put("windmill", 250, 300, (0, -1), 7)
-    for u, v in ((400, 270), (470, 330), (520, 250), (380, 360), (300, 400)):
-        a = trng.uniform(0, math.tau)
-        put("pumpjack", u, v, (math.cos(a), math.sin(a)), 7)
+        def loc(x, y):
+            a = x / F
+            front, back = A + (B - A) * a, D + (C - D) * a
+            return front + (back - front) * (y / (dl + (dr - dl) * a))
 
-    # homes along every straight street, facing it: ranch houses, shacks and trailers on big lots
-    homes = ["house_a", "house_a2", "house_a3", "house_b", "house_c", "trailer", "trailer2", None]
-    trucks = ["pickup", "pickup2", "pickup3"]
-    scrub = ["tree_mesquite", "tree_mesquite", "tree_oak1", "tree_yucca", "tree_cactus"]
-    for si, (name, half, _paved, ctrl) in enumerate(DC_STREETS):
-        if len(ctrl) != 2:
-            continue
-        (u0, v0), (u1, v1) = ctrl
-        length = math.hypot(u1 - u0, v1 - v0)
-        du, dv = (u1 - u0) / length, (v1 - v0) / length
+        taken = []
+
+        def place(model, x, y, r, yaw=None, scale=1.0):
+            if x < r or x > F - r or y < r or y > dep - r or any(math.hypot(x - tx, y - ty) < r + tr for tx, ty, tr in taken):
+                return False
+            taken.append((x, y, r))
+            p = loc(x, y)
+            add(model, p[0], p[1], U(0, math.tau) if yaw is None else yaw, scale)
+            return True
+
+        dry = ["tree_mesquite", "tree_mesquite", "tree_yucca", "tree_cactus", "p_bush2", "p_weeds", "tree_oak1"]
+        # --- a vacant lot now and then
+        names = [m for m, (w, d, *_z) in HOMES.items() if w <= F - 2.5 and d <= dep - 5.0]
+        if trng.random() < (0.16 if zone == "outer" else 0.09) or not names:
+            for _ in range(int(F * dep / 90.0) + 2):
+                place(pick(["p_weeds", "p_weeds", "p_tumbleweed", "p_bush2", "tree_cactus", "tree_mesquite", "tree_yucca"]),
+                      U(1, F - 1), U(1, dep - 1), 0.8, scale=U(0.8, 1.3))
+            k = trng.random()
+            if k < 0.3:
+                place(pick(["wreck", "p_tires", "p_pallets", "p_drums", "boat"]), U(3, F - 3), U(4, dep - 4), 2.5)
+            elif k < 0.45:
+                p = loc(F / 2, -0.8)
+                add("p_sign_sale", p[0], p[1], yaw0)
+            elif k < 0.55 and F > 12 and dep > 14:      # the slab of a house that is gone
+                x0, y0 = U(2, F - 10), U(4, dep - 10)
+                paint([loc(x0, y0), loc(x0 + 8, y0), loc(x0 + 8, y0 + 6), loc(x0, y0 + 6)], "paved")
+            return
+        zi = {"inner": 2, "outer": 3, "trailer": 4}[zone]
+        wts = np.array([HOMES[m][zi] + 0.05 for m in names], dtype=np.float64)
+        model = names[int(trng.choice(len(names), p=wts / wts.sum()))]
+        w, d = HOMES[model][:2]
+        turned = model.startswith("trailer") and trng.random() < (0.6 if zone == "trailer" else 0.2) and F >= 9.5 and dep >= 20
+        if turned:
+            w, d = 6.5, 12.5
+        big = F > 30 and dep > 34
+        setback = U(4.0, max(4.5, min(dep - d - 3.0, 22.0 if big else 11.0)))
+        yaw = yaw0 + U(-0.05, 0.05) + (U(-0.25, 0.25) if big else 0.0)
+        hyaw = yaw + (math.pi / 2 if turned else 0.0)
+        side = 1 if trng.random() < 0.5 else -1
+        if model in SIDE_PORT:      # the drive leads to the carport
+            side = 1 if math.cos(yaw) * tdir[0] - math.sin(yaw) * tdir[1] > 0 else -1
+            hx = F / 2 + side * max(0.0, (F - w) / 2 - 1.0)
+            xd = hx + side * (w / 2 - 2.3)
+        else:
+            room = F - w - 5.5
+            hx = (F - side * 4.5) / 2 + (U(-room, room) / 2 if room > 0 else 0.0)
+            xd = (F - 2.4) if side > 0 else 2.4
+            if room < -3.0:
+                xd = None           # no room for a drive beside the house
+        hy = setback + d / 2
+        p = loc(hx, hy)
+        add(model, p[0], p[1], hyaw)
+        taken.append((hx, hy, max(w, d) * 0.5))
+        # --- ground of the lot
+        k = trng.random()
+        cover = {"inner": ("lawn" if k < 0.42 else "dirt" if k < 0.72 else None),
+                 "outer": ("lawn" if k < 0.12 else "dirt" if k < 0.4 else None),
+                 "trailer": ("dirt" if k < 0.7 else None)}[zone]
+        if cover:
+            paint(q, cover)
+        green = cover == "lawn"
+        # --- drive, with something parked on it
+        if xd is not None:
+            ylen = setback + d * 0.7
+            paint([loc(xd - 1.6, -3.0), loc(xd + 1.6, -3.0), loc(xd + 1.6, ylen), loc(xd - 1.6, ylen)],
+                  "paved" if trng.random() < 0.07 and zone == "inner" else "dirt")
+            if trng.random() < 0.62:
+                place(pick(VEHICLES), xd, U(3.0, max(3.2, ylen - 3.0)), 2.3, yaw0 + (0 if trng.random() < 0.6 else math.pi) + U(-0.06, 0.06))
+            elif trng.random() < 0.12 and model not in SIDE_PORT:
+                place("carport", xd, max(3.5, ylen - 3.0), 2.6, yaw0)
+            p = loc(xd - side * 2.4, -1.0)
+            add("p_mailbox", p[0], p[1], yaw0)
+            if trng.random() < 0.45:
+                p = loc(xd + side * 0.3, -0.6)
+                add(pick(["p_trash", "p_trash2"]), p[0], p[1], yaw0)
+        # --- fence round the lot, or part of it
+        k = trng.random()
+        kind = {"inner": ("fence_chain" if k < 0.2 else "fence_picket" if k < 0.36 else "fence_wood" if k < 0.54 else None),
+                "outer": ("fence" if k < 0.4 else "fence_pipe" if k < 0.5 else "fence_chain" if k < 0.58 else None),
+                "trailer": ("fence_chain" if k < 0.35 else None)}[zone]
+        if kind and F > 9 and dep > 12:
+            e = 0.3
+            gap = (xd - 2.2, xd + 2.2) if xd is not None else (F / 2 - 1.0, F / 2 + 1.0)
+            dL, dR = dl - e, dr - e
+            if kind == "fence_wood":            # only the back yard
+                y0 = min(hy + 1.0, dep - 4.0)
+                fence(loc(e, y0), loc(e, dL), kind)
+                fence(loc(F - e, y0), loc(F - e, dR), kind)
+                fence(loc(e, dL), loc(F - e, dR), kind)
+            elif kind == "fence_picket":        # only the front yard
+                y1 = min(hy, dep - 2.0)
+                fence(loc(e, e), loc(F - e, e), kind, (gap[0] - e, gap[1] - e))
+                fence(loc(e, e), loc(e, y1), kind)
+                fence(loc(F - e, e), loc(F - e, y1), kind)
+            else:
+                fence(loc(e, e), loc(F - e, e), kind, (gap[0] - e, gap[1] - e))
+                fence(loc(e, e), loc(e, dL), kind)
+                fence(loc(F - e, e), loc(F - e, dR), kind)
+                fence(loc(e, dL), loc(F - e, dR), kind)
+        # --- the front of the house
+        if green or trng.random() < 0.3:
+            for sx in (-1, 1):
+                if trng.random() < 0.6 and not turned:
+                    place("p_bush", hx + sx * w * 0.3, setback - 1.3, 0.7, scale=U(0.7, 1.1))
+            if trng.random() < 0.3 and not turned:
+                place("p_flowers", hx + U(-1, 1), setback - 2.6, 1.0, yaw0)
+        # --- the yard behind and beside it
+        yard = {"inner": [("shed_a", 2.6), ("shed_b", 2.0), ("shed_c", 3.0), ("propane", 1.5), ("p_swing", 2.0), ("pool", 2.8),
+                          ("p_clothesline", 2.7), ("p_doghouse", 0.8), ("p_grill", 1.2), ("p_picnic", 1.3), ("p_lawn_chairs", 1.0),
+                          ("p_tires", 1.0), ("wreck", 2.8), ("boat", 3.0), ("rv", 3.4), ("basketball", 0.9), ("p_bike", 0.6),
+                          ("p_ac", 0.7), ("shed_a", 2.6), ("p_clothesline", 2.7), ("propane", 1.5)],
+                "outer": [("shed_c", 3.0), ("shed_a", 2.6), ("propane", 1.5), ("water_tank", 1.6), ("tractor", 2.4), ("hay_stack", 2.2),
+                          ("hay_bale", 1.2), ("stock_trailer", 3.1), ("p_horse", 1.3), ("p_horse2", 1.3), ("p_cow", 1.3), ("trough", 1.5),
+                          ("wreck", 2.8), ("p_tires", 1.0), ("p_drums", 0.9), ("p_pallets", 1.2), ("rv", 3.4), ("p_clothesline", 2.7),
+                          ("flatbed", 3.6), ("p_doghouse", 0.8)],
+                "trailer": [("propane", 1.5), ("p_tires", 1.0), ("wreck", 2.8), ("p_lawn_chairs", 1.0), ("p_grill", 1.2), ("shed_b", 2.0),
+                            ("p_clothesline", 2.7), ("p_doghouse", 0.8), ("p_drums", 0.9), ("p_bike", 0.6), ("p_pallets", 1.2), ("boat", 3.0)]}[zone]
+        for _ in range(int(trng.poisson(min(6.0, F * dep / 260.0 + 0.8)))):
+            m, r = pick(yard)
+            for _try in range(4):
+                if place(m, U(r + 0.8, max(r + 0.9, F - r - 0.8)), U(min(hy, dep - r - 1), max(hy + 0.1, dep - r - 0.8)), r):
+                    break
+        for _ in range(int(trng.poisson(min(5.0, F * dep / 380.0 + 0.5)))):
+            m = pick(["tree_oak0", "tree_oak0", "tree_oak1", "p_bush", "tree_mesquite"]) if green else pick(dry)
+            place(m, U(1.5, F - 1.5), U(1.5, dep - 1.5), 1.6 if m.startswith("tree") else 0.8, scale=U(0.8, 1.35))
+
+    for si, (name, half, line, paved) in enumerate(STREETS):
+        seg = np.hypot(*np.diff(line, axis=0).T)
+        cum = np.concatenate([[0.0], np.cumsum(seg)])
+        length = cum[-1]
+        verge = 3.0 if paved else 2.2
+
+        def at(s):
+            i = int(np.clip(np.searchsorted(cum, s) - 1, 0, len(line) - 2))
+            t = (line[min(i + 2, len(line) - 1)] - line[max(i - 1, 0)])
+            return line[i] + (line[i + 1] - line[i]) * ((s - cum[i]) / max(seg[i], 1e-6)), t / math.hypot(*t)
+
         for side in (-1, 1):
-            t = 22.0 + trng.uniform(0, 10)
-            while t < length - 18.0:
-                back = half + 11.5 + trng.uniform(0, 5)
-                u, v = u0 + du * t - dv * side * back, v0 + dv * t + du * side * back
-                x, z = DC(u, v)
-                face = (dv * side, -du * side)
-                if other_street(x, z, si) > 12.0 and free(x, z, 10.0):
-                    model = trng.choice(homes, p=[0.2, 0.18, 0.07, 0.04, 0.12, 0.11, 0.08, 0.2])
-                    if model is not None:
-                        put(model, u, v, face, 10.0)
-                        if trng.random() < 0.45:      # the truck, on the drive beside the house
-                            su, sv = u + face[1] * 8.5 + face[0] * 2.0, v - face[0] * 8.5 + face[1] * 2.0
-                            if other_street(*DC(su, sv), -1) > 2.5 and free(*DC(su, sv), 3.0):
-                                put(trng.choice(trucks), su, sv, face if trng.random() < 0.7 else (-face[0], -face[1]), 3.0)
-                        for k in range(int(trng.choice([0, 1, 2], p=[0.4, 0.45, 0.15]))):   # scrub in the yard
-                            bu = u - face[0] * trng.uniform(11, 16) + face[1] * trng.uniform(-8, 8)
-                            bv = v - face[1] * trng.uniform(11, 16) - face[0] * trng.uniform(-8, 8)
-                            if other_street(*DC(bu, bv), -1) > 6.0 and free(*DC(bu, bv), 3.0):
-                                put(trng.choice(scrub), bu, bv, (math.cos(t), math.sin(t)), 2.5, trng.uniform(0.8, 1.3))
-                        if trng.random() < 0.12:
-                            su, sv = u - face[1] * 9.0 - face[0] * 4.0, v + face[0] * 9.0 - face[1] * 4.0
-                            if other_street(*DC(su, sv), -1) > 6.0 and free(*DC(su, sv), 3.2):
-                                put("wreck", su, sv, (face[1], -face[0]), 3.2)
-                t += 27.0 + trng.uniform(0, 12)
-    # mesquite, yucca and prickly pear in the blocks and around the edge of town
-    for _ in range(150):
-        u, v = trng.uniform(-600, 600), trng.uniform(-460, 460)
+            s = 5.0 + U(0, 8)
+            while s < length - 12.0:
+                p0, t0 = at(s)
+                du, dv = p0[0] - DC_SITE[2], p0[1] - DC_SITE[3]
+                zone = STREET_ZONE.get(name, "outer" if math.hypot(du, dv) > 470.0 else "inner")
+                k = trng.random()
+                if zone == "trailer":
+                    front, deep = U(9.5, 17.0), U(20.0, 30.0)
+                elif zone == "outer":
+                    front, deep = U(26.0, 62.0), U(36.0, 80.0)
+                else:
+                    front = U(10.0, 14.5) if k < 0.28 else U(15.0, 24.0) if k < 0.78 else U(25.0, 40.0)
+                    deep = U(22.0, 48.0)
+                if s + front > length - 3.0:
+                    break
+                p1, t1 = at(s + front)
+                n0, n1 = side * np.array([-t0[1], t0[0]]), side * np.array([-t1[1], t1[0]])
+                done = False
+                for shrink in (1.0, 0.72, 0.5):
+                    a, b = p0 + n0 * (half + verge), p1 + n1 * (half + verge)
+                    q = np.array([a, b, b + n1 * deep * U(0.78, 1.22) * shrink, a + n0 * deep * U(0.78, 1.22) * shrink])
+                    if min(math.hypot(*(q[3] - q[0])), math.hypot(*(q[2] - q[1]))) > 11.0 and clear(q, si):
+                        reserve(q)
+                        fill(q, zone)
+                        done = True
+                        break
+                s += (front + (0.0 if trng.random() < 0.85 else U(1.5, 5.0))) if done else 4.0
+    # scrub wherever nothing was built
+    for _ in range(420):
+        u, v = U(-700, 700), U(-700, 700)
         x, z = DC(u, v)
-        if other_street(x, z, -1) > 9.0 and free(x, z, 3.5) and in_town(x, z):
-            put(trng.choice(["tree_mesquite", "tree_yucca", "tree_cactus", "tree_oak1"], p=[0.42, 0.2, 0.3, 0.08]), u, v,
-                (math.cos(u), math.sin(u)), 2.5, trng.uniform(0.8, 1.4))
+        pt = np.array([[x, z]])
+        if in_town(x, z) and not any(math.hypot(x - c[0], z - c[1]) < r and inside(q, pt)[0] for q, c, r in quads) \
+                and min(float(np.hypot(line[:, 0] - x, line[:, 1] - z).min()) - half for _n, half, line, _p in STREETS) > 5.0:
+            put(pick(["tree_mesquite", "tree_yucca", "tree_cactus", "p_bush2", "p_weeds", "p_tumbleweed", "tree_mesquite", "tree_cactus"]),
+                u, v, (math.cos(u), math.sin(u)), U(0.8, 1.4))
     return out, lots
 
 
@@ -726,8 +1232,9 @@ def raw_height(X, Z, dist):
     if np.max(wl) > 0.0:
         height = height * (1.0 - wl) + legacy_height(X, Z, dist) * wl
     for site in SITES:     # level building land for the planned settlements
-        if site[6] <= 0.0 or abs(site[2] - X.mean()) > np.ptp(X) / 2 + site[4] * 1.3 \
-                or abs(site[3] - Z.mean()) > np.ptp(Z) / 2 + site[5] * 1.3:
+        reach = SITE_FADE.get(site[0], 1.25) + 0.05
+        if site[6] <= 0.0 or abs(site[2] - X.mean()) > np.ptp(X) / 2 + site[4] * reach \
+                or abs(site[3] - Z.mean()) > np.ptp(Z) / 2 + site[5] * reach:
             continue
         w = site_weight(X, Z, site) * site[6] * smoothstep(0.0, 120.0, e)
         height = height * (1.0 - w) + SITE_LEVEL[site[0]] * w
@@ -1049,6 +1556,7 @@ def build_tile(index):
     hs = q * H_UNIT
     e = inland_dist(X, Z)
     grass, forest, snow, ash, urban = biomes(X, Z, hs, e)
+    grass = np.maximum(grass, lawns(X, Z))        # watered lawns in town
     dry_grass = prairie(X, Z, e)
     trng = np.random.default_rng([SEED, tx, tz])
 
@@ -1207,8 +1715,9 @@ world = {
               for name, pts, length in roads],
     "poles": poles,
     "start_place": PLACE_INDEX["dc_garage"],
-    "buildings": [[m, round(x + OX, 2), round(float(y), 2), round(z + OZ, 2), round(yaw, 3), round(float(sc), 2)]
-                  for (m, x, z, yaw, sc), y in zip(TOWN_BUILDINGS, height_at([b[1] for b in TOWN_BUILDINGS],
+    # model, x, y, z, yaw, scale, extra stretch along the model's X axis (fences)
+    "buildings": [[m, round(x + OX, 2), round(float(y), 2), round(z + OZ, 2), round(yaw, 3), round(float(sc), 2), round(float(sx), 3)]
+                  for (m, x, z, yaw, sc, sx), y in zip(TOWN_BUILDINGS, height_at([b[1] for b in TOWN_BUILDINGS],
                                                                               [b[2] for b in TOWN_BUILDINGS]))],
     "streets": STREET_MARKS,
     "cliffs": [[m, round(x + OX, 2), round(y, 2), round(z + OZ, 2), round(yaw, 3), round(s, 3)]

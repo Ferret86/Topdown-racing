@@ -88,19 +88,32 @@ and 113 km of trunk roads. Apart from Dusty Creek there are no buildings, forest
 mountain passes yet.
 
 **Dusty Creek**, the Texan prairie town in the dry west where the career starts, is the
-first settlement that is built. A paved highway (Main Street) runs through it from Salt
-Flats Station to the west coast; two cross streets are paved, the rest are graded dirt
-roads. Along them stand about 130 ranch houses, shacks and trailers with pickups on the
-drives, gas station, garage, feed store, diner, general store, barbecue shack, church,
-water tower and grain elevator; around the edge a ranch with barbed-wire pastures,
-windmill pumps, an oil patch with pump jacks and a salvage yard. Six lots take deliveries.
-The ground of the dry west is prairie (red earth, bleached grass, sage) drawn by the
-terrain shader from the blue channel of the ground mask. The buildings are in
-`assets/models/town.glb` (`build_town()` in `tools/build_assets.py`); the street plan and
-the lots are laid out by `_layout_dusty_creek()` in the world generator. Contracts go to
-places within 7 km of the pickup, so jobs stay in the neighbourhood.
+first settlement that is built: about 320 homes, 80 businesses and some 5000 placed
+objects on 26 streets.
+
+- The highway from Salt Flats Station to the west coast is its Main Street. Downtown,
+  storefronts stand wall to wall along it and round the courthouse square (saloon, bank,
+  hotel, cinema, cafe, barber, sheriff, fire station, empty shops ...); further out come
+  motel, gas station, garage, feed store, diner, grain elevator and cotton gin.
+- School with a football field, church with a cemetery, water tower, rodeo ground, salvage
+  yard, the Miller ranch, cattle pastures, an oil lease and a trailer park lie around it.
+- Homes stand on parcels cut along the streets one by one: frontage 10 to 60 m, depth 20
+  to 80 m, both sides of different length, so no two lots are alike and on curved streets
+  they turn into wedges. Each lot gets a house that fits (21 types from shotgun shack to
+  brick ranch house), its own ground (lawn, bare earth or prairie), a drive with a
+  vehicle, perhaps a fence (picket, chain link, boards, pipe, barbed wire) and yard
+  clutter: sheds, propane tanks, washing lines, pools, wrecks, boats, dog houses.
+- Eight lots take deliveries. Contracts go to places within 7 km of the pickup.
+
+The models are in `assets/models/town.glb` (`build_town()` in `tools/build_assets.py`,
+about 150 of them; `town_p_*` are small props without a collider). Streets, special sites
+and the parcel generator are in `_layout_dusty_creek()` in the world generator; it also
+paints lawns, yards and car parks into the ground masks. The game draws each model once
+per tile as a MultiMesh (`_spawn_buildings()` in `scripts/world.gd`).
 
 ![Dusty Creek](docs/screenshot_dusty_creek.png)
+![Main Street](docs/screenshot_dusty_creek_main.png)
+![Homes](docs/screenshot_dusty_creek_homes.png)
 ![Miller Ranch](docs/screenshot_dusty_creek_ranch.png)
 
 - `tools/build_world.py` evaluates terrain, roads and props tile by tile from functions of

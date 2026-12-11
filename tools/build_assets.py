@@ -1572,6 +1572,838 @@ def build_town():
     for sx in (-1.1, 1.1):
         b.cylinder(0.02, 0.5, (sx, 0, 4.65), steel, segments=4)
     done(b)
+    # =====================================================================
+    # Details: many more house and shop types, public buildings, fences,
+    # vehicles, livestock and yard clutter. Models named town_p_* are small
+    # props the car drives through (no collider in the game).
+    brick = mat("town_brick", (0.52, 0.26, 0.20), rough=0.95)
+    brick2 = mat("town_brick2", (0.64, 0.44, 0.32), rough=0.95)
+    stone = mat("town_stone", (0.78, 0.70, 0.56), rough=0.95)
+    mint = mat("town_mint", (0.60, 0.76, 0.68), rough=0.85)
+    pink = mat("town_pink", (0.80, 0.56, 0.52), rough=0.85)
+    sky = mat("town_sky", (0.56, 0.70, 0.80), rough=0.85)
+    green = mat("town_green", (0.18, 0.34, 0.24), rough=0.8)
+    navy = mat("town_navy", (0.15, 0.21, 0.36), rough=0.7)
+    mustard = mat("town_mustard", (0.82, 0.63, 0.18), rough=0.8)
+    grave = mat("town_grave", (0.68, 0.68, 0.66), rough=0.9)
+    hide = mat("town_hide", (0.45, 0.24, 0.14), rough=0.95)
+    hide2 = mat("town_hide2", (0.16, 0.13, 0.12), rough=0.95)
+    hay = mat("town_hay", (0.80, 0.68, 0.36), rough=1.0)
+    lamp = mat("town_lamp", (1.0, 0.92, 0.70), rough=0.4, emit=1.5)
+    bush = mat("town_bush", (0.30, 0.42, 0.20), rough=1.0)
+    weed = mat("town_weed", (0.62, 0.52, 0.34), rough=1.0)
+    orange = mat("town_orange", (0.86, 0.42, 0.12), rough=0.7)
+    bus = mat("town_bus", (0.92, 0.70, 0.12), rough=0.6)
+    paint = mat("town_paint", (0.92, 0.92, 0.88), rough=0.8)
+
+    def letters(b, x, y, z, width, col, hgt=0.42):
+        """A row of little blocks that reads as lettering from the driver's seat."""
+        n = max(3, int(width / 0.62))
+        for i in range(n):
+            if rnd.random() > 0.14:
+                b.box((0.36, 0.06, hgt), (x - width / 2 + (i + 0.5) * width / n, y, z), col)
+
+    def gable_y(b, size, loc, wall, roof, over=0.4, pitch=0.36):
+        """Like _gable with the ridge along Y: a gable end faces the street."""
+        w, d, h = size
+        x, y, z = loc
+        rise = w * pitch
+        b.box((w, d, h), (x, y, z + h / 2), wall)
+        for sy in (-1, 1):
+            b.face([Vector((x - w / 2, y + sy * d / 2, z + h)), Vector((x + w / 2, y + sy * d / 2, z + h)),
+                    Vector((x, y + sy * d / 2, z + h + rise))], wall, normal=(0, sy, 0))
+        drop = rise * over / (w / 2)
+        for sx in (-1, 1):
+            def ring(py):
+                return [Vector((x, py, z + h + rise + 0.04)), Vector((x + sx * (w / 2 + over), py, z + h - drop + 0.04)),
+                        Vector((x + sx * (w / 2 + over), py, z + h - drop + 0.16)), Vector((x, py, z + h + rise + 0.18))]
+            b.loft([ring(y - d / 2 - over), ring(y + d / 2 + over)], roof)
+
+    def frustum(b, w0, d0, w1, d1, z0, z1, material, x=0.0, y=0.0):
+        def ring(w, d, z):
+            return [Vector((x - w / 2, y - d / 2, z)), Vector((x + w / 2, y - d / 2, z)), Vector((x + w / 2, y + d / 2, z)), Vector((x - w / 2, y + d / 2, z))]
+        b.loft([ring(w0, d0, z0), ring(w1, d1, z1)], material)
+
+    def porch_at(b, x0, x1, fy, floor, post, roofm, depth=2.0, height=2.45):
+        w, cx = x1 - x0, (x0 + x1) / 2
+        b.box((w, depth, 0.3), (cx, fy - depth / 2, 0.3), floor)
+        b.box((1.5, 0.45, 0.15), (cx, fy - depth - 0.22, 0.12), floor)
+        n = max(1, int(w / 2.8))
+        for i in range(n + 1):
+            b.box((0.13, 0.13, height), (x0 + 0.1 + i * (w - 0.2) / n, fy - depth + 0.1, 0.45 + height / 2), post)
+        b.box((w + 0.4, depth + 0.45, 0.09), (cx, fy - depth / 2 - 0.1, height + 0.62), roofm, Matrix.Rotation(0.13, 4, "X"))
+
+    def house(name, w, d, h, wall, roof, trim=white, pitch=0.34, porch="full", wing=None, side=None, shutter=None,
+              chimney=None, end_on=False, skirt=concrete, door=dark):
+        b = Builder("town_" + name)
+        fy = -d / 2
+        b.box((w + 0.3, d + 0.3, 0.45), (0, 0, 0.22), skirt)
+        (gable_y if end_on else _gable)(b, (w, d, h), (0, 0, 0.45), wall, roof, pitch=pitch)
+        storeys = 2 if h > 4.5 else 1
+        wing_span = None
+        if wing:           # a gabled wing stepping out towards the street
+            ww, wd, wx = wing
+            gable_y(b, (ww, wd, h if storeys == 1 else 2.7), (wx, fy - wd / 2 + 0.05, 0.45), wall, roof, pitch=0.34)
+            _window(b, (wx, fy - wd, 2.0), 1.3, 1.3, "-y", glass, trim)
+            wing_span = (wx - ww / 2, wx + ww / 2)
+        free0, free1 = -w / 2, w / 2
+        if wing_span:
+            free0, free1 = (wing_span[1], w / 2) if wing[2] < 0 else (-w / 2, wing_span[0])
+        door_x = (free0 + free1) / 2 if (wing or end_on) else -w * 0.17
+        b.box((1.16, 0.08, 2.22), (door_x, fy - 0.01, 1.56), trim)
+        b.box((0.98, 0.12, 2.1), (door_x, fy - 0.03, 1.5), door)
+        xs = [free0 + 1.3 + i * 2.6 for i in range(int((free1 - free0 - 1.0) / 2.6) + 1)]
+        for k in range(storeys):
+            for wx in xs:
+                if k == 0 and abs(wx - door_x) < 1.5:
+                    continue
+                _window(b, (wx, fy - 0.01, 2.0 + 2.75 * k), 1.1, 1.3, "-y", glass, trim)
+                if shutter:
+                    for sx in (-0.78, 0.78):
+                        b.box((0.3, 0.07, 1.35), (wx + sx, fy - 0.02, 2.0 + 2.75 * k), shutter)
+            for wx in [-w / 2 + 1.5 + i * 3.0 for i in range(int((w - 2.0) / 3.0) + 1)]:
+                _window(b, (wx, d / 2 + 0.01, 2.0 + 2.75 * k), 1.0, 1.2, "+y", glass, trim)
+            for sx in (-1, 1):
+                for wy in ((-d * 0.22, d * 0.22) if d > 7 else (0.0,)):
+                    _window(b, (sx * (w / 2 + 0.01), wy, 2.0 + 2.75 * k), 1.0, 1.2, "+x", glass, trim)
+        if porch == "full":
+            porch_at(b, free0 + 0.1, free1 - 0.1, fy, wood, trim, roof)
+        elif porch == "stoop":
+            b.box((2.2, 1.4, 0.3), (door_x, fy - 0.7, 0.3), concrete)
+            b.box((1.4, 0.4, 0.15), (door_x, fy - 1.6, 0.1), concrete)
+            b.box((2.6, 1.7, 0.08), (door_x, fy - 0.8, 2.9), roof, Matrix.Rotation(0.16, 4, "X"))
+            for sx in (-1.0, 1.0):
+                b.box((0.1, 0.1, 2.3), (door_x + sx, fy - 1.3, 1.6), trim)
+        if side == "carport":
+            cx = w / 2 + 2.0
+            b.box((3.8, d * 0.8, 0.12), (cx, 0, 0.06), concrete)
+            b.box((4.2, d * 0.85, 0.12), (cx - 0.1, 0, 2.75), roof)
+            for sy in (-1, 1):
+                b.box((0.12, 0.12, 2.7), (cx + 1.8, sy * d * 0.36, 1.35), trim)
+        elif side == "garage":
+            cx = w / 2 + 2.0
+            b.box((4.0, d * 0.8, 2.7), (cx, d * 0.08, 1.35), wall)
+            b.box((4.3, d * 0.8 + 0.5, 0.12), (cx, d * 0.08, 2.78), roof, Matrix.Rotation(-0.06, 4, "Y"))
+            b.box((2.9, 0.1, 2.1), (cx, d * 0.08 - d * 0.4 - 0.02, 1.05), trim)
+            for i in range(1, 4):
+                b.box((2.9, 0.12, 0.03), (cx, d * 0.08 - d * 0.4 - 0.02, i * 0.52), concrete)
+        if chimney:
+            top = 0.45 + h + (w if end_on else d) * pitch * 0.5
+            b.box((0.8, 0.8, top + 0.9), (-w * 0.28 if not end_on else 0, d * 0.18, (top + 0.9) / 2), chimney)
+        b.box((0.75, 0.55, 0.5), (-w / 2 - 0.3, d * 0.22, 1.7), alu)                 # window air conditioner
+        b.cylinder(0.33, 0.06, (w / 2 - 0.6, fy - 0.25, 0.45 + h - 0.1), alu, axis="Y", segments=8)   # dish
+        b.box((0.5, 0.3, 0.6), (w / 2 + 0.16 if side is None else -w / 2 - 0.16, -d * 0.3, 1.0), steel)   # meter
+        done(b)
+
+    house("house_d", 15.0, 7.4, 2.7, brick, shingle, pitch=0.22, porch="stoop", side="carport", shutter=green, chimney=brick)
+    house("house_d2", 14.0, 7.2, 2.7, tan, shingle_red, pitch=0.22, porch="stoop", side="garage", shutter=barn_red)
+    house("house_d3", 13.0, 7.0, 2.7, sky, shingle, pitch=0.24, porch="full", side="carport", chimney=block)
+    house("house_e", 4.8, 11.5, 2.8, mint, tin, end_on=True, porch="full", pitch=0.42)
+    house("house_e2", 4.8, 11.0, 2.8, pink, tin, end_on=True, porch="full", pitch=0.42)
+    house("house_e3", 5.2, 10.0, 2.8, old_wood, tin, end_on=True, porch="full", pitch=0.40, trim=wood, skirt=block)
+    house("house_f", 11.0, 6.6, 2.8, yellow, shingle, wing=(4.6, 3.4, -3.0), porch="full", shutter=white, chimney=brick)
+    house("house_f2", 11.5, 6.8, 2.8, white, shingle_red, wing=(4.8, 3.6, 3.2), porch="full", shutter=navy, chimney=brick)
+    house("house_f3", 10.5, 6.4, 2.8, blue, tin, wing=(4.4, 3.2, -2.9), porch="full")
+    house("house_g", 8.6, 8.2, 5.6, white, green, wing=(4.0, 2.4, 2.2), porch="full", pitch=0.40, shutter=green, chimney=brick)
+    house("house_g2", 8.2, 8.0, 5.6, stone, shingle, porch="full", pitch=0.42, shutter=barn_red, chimney=brick)
+    house("house_h", 7.0, 6.0, 2.7, mustard, shingle, porch="stoop", pitch=0.40, shutter=white)
+    house("house_h2", 7.4, 6.2, 2.7, cream, shingle_red, porch="stoop", pitch=0.38, shutter=green, side="carport")
+    house("double_wide", 14.5, 7.2, 2.6, alu, white, pitch=0.14, porch="stoop", skirt=dark, trim=white)
+
+    # --- storefronts. Origin in the middle of the building, facade at y = -d/2; every one
+    # brings 3.2 m of sidewalk, so a row of them makes a continuous pavement.
+    def shop(name, w, d, h, wall, front, sign, par=1.2, storeys=1, awning=None, posts=False, extras=(), glassy=True):
+        b = Builder("town_" + name)
+        fy = -d / 2
+        b.box((w - 0.05, d, h), (0, 0, h / 2), wall)
+        b.box((w, 0.3, h + par), (0, fy - 0.1, (h + par) / 2), front)             # false front
+        b.box((w + 0.1, 0.45, 0.25), (0, fy - 0.12, h + par + 0.1), sign if "cornice" in extras else front)
+        for sx in (-1, 1):                                                         # parapet on the side walls
+            b.box((0.25, d, 0.5), (sx * (w / 2 - 0.15), 0, h + 0.25), wall)
+        b.box((w + 0.02, 3.2, 0.18), (0, fy - 1.6, 0.09), concrete)                # sidewalk
+        b.box((w + 0.02, 0.2, 0.2), (0, fy - 3.3, 0.1), block)                     # curb
+        g0 = 3.1 if storeys == 1 or h < 6 else 3.0
+        if "bays" in extras:                 # fire station doors
+            for sx in (-1, 1):
+                b.box((w * 0.36, 0.14, 3.6), (sx * w * 0.24, fy - 0.26, 1.95), sign_red)
+                for i in range(1, 5):
+                    b.box((w * 0.36, 0.16, 0.05), (sx * w * 0.24, fy - 0.26, i * 0.75), white)
+                b.box((w * 0.36, 0.16, 0.6), (sx * w * 0.24, fy - 0.27, 2.7), glass)
+        elif glassy:
+            b.box((1.3, 0.12, 2.3), (0, fy - 0.2, 1.33), dark)
+            b.box((0.9, 0.14, 1.5), (0, fy - 0.21, 1.55), glass)
+            ww = w / 2 - 1.6
+            for sx in (-1, 1):
+                if ww > 0.9:
+                    b.box((ww, 0.12, 1.8), (sx * (0.95 + ww / 2), fy - 0.2, 1.7), glass)
+                    b.box((ww + 0.2, 0.2, 0.55), (sx * (0.95 + ww / 2), fy - 0.2, 0.46), sign)
+                    b.box((0.08, 0.16, 1.8), (sx * (0.95 + ww / 2), fy - 0.22, 1.7), front)
+        else:                                # bar: one door, a small barred window
+            b.box((1.1, 0.12, 2.2), (-w * 0.2, fy - 0.2, 1.28), dark)
+            b.box((1.4, 0.12, 0.7), (w * 0.2, fy - 0.2, 2.0), glass)
+            b.box((1.5, 0.16, 0.08), (w * 0.2, fy - 0.22, 2.0), steel)
+        sign_z = g0 + 0.75
+        b.box((w * 0.78, 0.14, 0.95), (0, fy - 0.3, sign_z), sign)
+        letters(b, 0, fy - 0.38, sign_z, w * 0.62, paint if sign is not white else dark)
+        for k in range(1, storeys):
+            n = max(2, int(w / 3.0))
+            for i in range(n):
+                _window(b, (-w / 2 + (i + 0.5) * w / n, fy - 0.26, 2.2 + 3.3 * k), 1.0, 1.6, "-y", glass, white)
+        if awning:
+            az = g0 + 0.05
+            b.box((w - 0.3, 2.3, 0.08), (0, fy - 1.3, az - 0.22), awning, Matrix.Rotation(0.2 if not posts else 0.08, 4, "X"))
+            if posts:
+                for i in range(max(2, int(w / 3.5)) + 1):
+                    b.box((0.13, 0.13, az - 0.3), (-w / 2 + 0.3 + i * (w - 0.6) / max(2, int(w / 3.5)), fy - 2.35, (az - 0.3) / 2 + 0.1), old_wood)
+            else:
+                b.box((w - 0.3, 0.06, 0.3), (0, fy - 2.42, az - 0.6), awning)
+        if "balcony" in extras:
+            b.box((w, 2.4, 0.14), (0, fy - 1.3, 3.25), wood)
+            n = max(2, int(w / 3.2))
+            for i in range(n + 1):
+                px = -w / 2 + 0.15 + i * (w - 0.3) / n
+                b.box((0.14, 0.14, 3.2), (px, fy - 2.4, 1.7), white)
+                b.box((0.1, 0.1, 1.0), (px, fy - 2.4, 3.8), white)
+            b.box((w, 0.08, 0.1), (0, fy - 2.4, 4.3), white)
+            b.box((w, 0.06, 0.08), (0, fy - 2.4, 3.8), white)
+        if "columns" in extras:
+            for i in range(4):
+                b.cylinder(0.28, h - 0.4, (-w / 2 + 1.2 + i * (w - 2.4) / 3, fy - 0.6, (h - 0.4) / 2 + 0.18), white, segments=8)
+            b.box((w - 0.6, 1.1, 0.5), (0, fy - 0.6, h + 0.05), white)
+            b.face([Vector((-w / 2 + 0.3, fy - 1.1, h + 0.3)), Vector((w / 2 - 0.3, fy - 1.1, h + 0.3)), Vector((0, fy - 1.1, h + 1.9))], white, normal=(0, -1, 0))
+        if "pole" in extras:                 # barber's pole
+            b.cylinder(0.12, 1.2, (w / 2 - 0.5, fy - 0.5, 1.6), white, segments=8)
+            for z in (1.25, 1.6, 1.95):
+                b.cylinder(0.125, 0.14, (w / 2 - 0.5, fy - 0.5, z), sign_red if z != 1.6 else navy, segments=8)
+        if "flag" in extras:
+            _tube(b, (w / 2 - 1.0, fy - 0.3, h - 0.5), (w / 2 - 1.0, fy - 2.2, h + 1.6), 0.04, steel, 4)
+            b.box((0.04, 1.1, 0.7), (w / 2 - 1.0, fy - 1.9, h + 0.9), navy, Matrix.Rotation(-0.8, 4, "X"))
+        if "marquee" in extras:              # cinema
+            b.face([Vector((-w * 0.4, fy - 0.2, 3.2)), Vector((w * 0.4, fy - 0.2, 3.2)), Vector((0, fy - 3.0, 3.2))], white, normal=(0, 0, -1))
+            b.face([Vector((-w * 0.4, fy - 0.2, 4.4)), Vector((w * 0.4, fy - 0.2, 4.4)), Vector((0, fy - 3.0, 4.4))], sign_red, normal=(0, 0, 1))
+            for sx in (-1, 1):
+                b.face([Vector((sx * w * 0.4, fy - 0.2, 3.2)), Vector((0, fy - 3.0, 3.2)), Vector((0, fy - 3.0, 4.4)), Vector((sx * w * 0.4, fy - 0.2, 4.4))],
+                       cream, normal=(sx, -1, 0))
+                b.face([Vector((sx * w * 0.4, fy - 0.25, 3.25)), Vector((0, fy - 3.05, 3.25)), Vector((0, fy - 3.05, 3.4)), Vector((sx * w * 0.4, fy - 0.25, 3.4))],
+                       lamp, normal=(sx, -1, 0))
+            b.box((1.2, 0.5, 5.5), (0, fy - 0.5, h + par + 1.2), sign_red)
+            b.box((0.8, 0.56, 4.6), (0, fy - 0.5, h + par + 1.2), lamp)
+        if "boarded" in extras:
+            for sx in (-1, 1):
+                for k in range(3):
+                    b.box((w / 2 - 1.3, 0.06, 0.3), (sx * (0.95 + (w / 2 - 1.6) / 2), fy - 0.28, 1.1 + k * 0.6), old_wood, Matrix.Rotation(0.08 * (k - 1), 4, "Y"))
+        if "star" in extras:
+            b.cylinder(0.55, 0.1, (0, fy - 0.3, h + par - 0.55), mustard, axis="Y", segments=5)
+        if "neon" in extras:
+            b.box((0.3, 1.2, 2.6), (-w / 2 + 0.4, fy - 0.9, h + 0.4), dark)
+            b.box((0.34, 0.9, 2.2), (-w / 2 + 0.4, fy - 0.9, h + 0.4), lamp)
+        # the back: service door, steps, meter, roof units
+        b.box((1.0, 0.1, 2.1), (w * 0.2, d / 2 + 0.02, 1.05), dark)
+        b.box((1.4, 0.9, 0.2), (w * 0.2, d / 2 + 0.45, 0.1), concrete)
+        b.box((0.5, 0.25, 0.7), (-w * 0.3, d / 2 + 0.12, 1.4), steel)
+        b.box((1.5, 1.3, 0.9), (w * 0.15, d * 0.2, h + 0.45), alu)
+        b.cylinder(0.18, 0.9, (-w * 0.25, d * 0.3, h + 0.45), steel, segments=6)
+        done(b)
+
+    shop("shop_saloon", 10.0, 14.0, 6.4, old_wood, wood, barn_red, storeys=2, extras=("balcony",))
+    shop("shop_bank", 12.0, 13.0, 5.6, brick, stone, navy, par=0.6, extras=("columns", "cornice"))
+    shop("shop_post", 10.0, 12.0, 4.2, brick2, brick2, navy, par=0.8, awning=navy, extras=("flag", "cornice"))
+    shop("shop_hardware", 13.0, 16.0, 4.4, tan, yellow, green, par=1.8, awning=tin, posts=True)
+    shop("shop_cafe", 8.0, 11.0, 4.0, cream, mint, sign_red, awning=sign_red)
+    shop("shop_barber", 6.0, 10.0, 3.8, white, white, navy, awning=navy, extras=("pole",))
+    shop("shop_pharmacy", 9.0, 13.0, 4.2, block, sky, white, awning=teal, extras=("cornice",))
+    shop("shop_cinema", 12.0, 18.0, 7.0, cream, cream, sign_red, par=0.8, extras=("marquee",))
+    shop("shop_hotel", 14.0, 14.0, 6.8, brick, brick, cream, par=0.9, storeys=2, extras=("balcony", "cornice"))
+    shop("shop_sheriff", 9.0, 11.0, 4.0, block, stone, hide, par=0.8, extras=("star", "flag"))
+    shop("shop_laundry", 9.0, 11.0, 3.8, alu, white, teal, par=0.9, awning=teal)
+    shop("shop_liquor", 8.0, 10.0, 3.8, yellow, mustard, sign_red, par=1.4, extras=("neon",))
+    shop("shop_parts", 12.0, 12.0, 4.2, block, white, orange, par=1.0, extras=("cornice",))
+    shop("shop_dollar", 16.0, 14.0, 4.6, tan, cream, mustard, par=1.0, awning=green)
+    shop("shop_bar", 12.0, 10.0, 3.8, hide, old_wood, lamp, par=1.5, awning=tin, posts=True, glassy=False, extras=("neon",))
+    shop("shop_thrift", 8.0, 12.0, 4.0, pink, pink, white, awning=cream)
+    shop("shop_empty", 8.0, 12.0, 4.2, old_wood, block, weed, par=1.3, extras=("boarded",))
+    shop("shop_empty2", 10.0, 13.0, 6.2, brick2, brick2, weed, par=0.7, storeys=2, extras=("boarded", "cornice"))
+    shop("shop_market", 15.0, 15.0, 4.6, brick2, cream, green, par=1.5, awning=green, posts=True)
+    shop("shop_office", 7.0, 11.0, 6.4, stone, stone, dark, par=0.7, storeys=2, extras=("cornice",))
+    shop("fire_station", 14.0, 14.0, 5.2, brick, brick, white, par=1.0, extras=("bays", "flag", "cornice"))
+
+    # --- county courthouse with a clock tower
+    b = Builder("town_courthouse")
+    b.box((23.0, 19.0, 0.9), (0, 0, 0.45), block)
+    b.box((22.0, 18.0, 8.0), (0, 0, 4.9), stone)
+    b.box((22.6, 18.6, 0.5), (0, 0, 9.0), white)
+    frustum(b, 22.6, 18.6, 12.0, 8.0, 9.25, 12.2, shingle_red)
+    for k in range(2):
+        for i in range(7):
+            if not (k == 0 and i == 3):
+                _window(b, (-9.0 + i * 3.0, -9.01, 3.1 + 3.6 * k), 1.2, 2.2, "-y", glass, white)
+            _window(b, (-9.0 + i * 3.0, 9.01, 3.1 + 3.6 * k), 1.2, 2.2, "+y", glass, white)
+        for i in range(5):
+            for sx in (-1, 1):
+                _window(b, (sx * 11.01, -6.0 + i * 3.0, 3.1 + 3.6 * k), 1.2, 2.2, "+x", glass, white)
+    b.box((9.0, 3.4, 0.9), (0, -10.6, 0.45), block)
+    for i in range(3):
+        b.box((7.0, 0.5, 0.3 * (3 - i)), (0, -12.5 - i * 0.5, 0.15 * (3 - i)), block)
+    for i in range(4):
+        b.cylinder(0.4, 6.2, (-3.6 + i * 2.4, -11.6, 4.0), white, segments=10)
+    b.box((9.4, 3.2, 0.7), (0, -10.6, 7.45), white)
+    b.face([Vector((-4.7, -12.2, 7.8)), Vector((4.7, -12.2, 7.8)), Vector((0, -12.2, 9.9))], white, normal=(0, -1, 0))
+    b.face([Vector((-4.7, -12.2, 7.8)), Vector((0, -12.2, 9.9)), Vector((0, -9.0, 9.9)), Vector((-4.7, -9.0, 7.8))], shingle_red, normal=(-1, 0, 1))
+    b.face([Vector((4.7, -12.2, 7.8)), Vector((0, -12.2, 9.9)), Vector((0, -9.0, 9.9)), Vector((4.7, -9.0, 7.8))], shingle_red, normal=(1, 0, 1))
+    b.box((2.0, 0.14, 3.0), (0, -9.03, 2.4), dark)
+    b.box((5.2, 5.2, 9.0), (0, 0, 13.6), stone)
+    b.box((5.8, 5.8, 0.4), (0, 0, 18.2), white)
+    for a in range(4):
+        rot = Matrix.Rotation(a * math.pi / 2, 4, "Z")
+        b.cylinder(1.5, 0.12, rot @ Vector((0, -2.62, 15.8)), white, axis="Y" if a % 2 == 0 else "X", segments=14)
+        b.box((0.08, 0.16, 1.1) if a % 2 == 0 else (0.16, 0.08, 1.1), rot @ Vector((0, -2.7, 16.2)), dark)
+    frustum(b, 5.8, 5.8, 0.2, 0.2, 18.4, 22.5, green)
+    b.cylinder(0.05, 2.5, (0, 0, 23.6), steel, segments=4)
+    done(b)
+
+    # --- school with a gym
+    b = Builder("town_school")
+    b.box((34.0, 10.0, 4.2), (0, 0, 2.1), brick2)
+    b.box((34.4, 10.4, 0.35), (0, 0, 4.35), white)
+    for i in range(11):
+        if i != 5:
+            b.box((2.2, 0.12, 1.6), (-15.0 + i * 3.0, -5.02, 2.2), glass)
+            b.box((0.08, 0.16, 1.6), (-15.0 + i * 3.0, -5.03, 2.2), white)
+        b.box((2.2, 0.12, 1.6), (-15.0 + i * 3.0, 5.02, 2.2), glass)
+    b.box((3.0, 0.14, 2.6), (0, -5.03, 1.3), glass)
+    b.box((6.0, 3.0, 0.25), (0, -6.5, 3.2), white)
+    for sx in (-2.7, 2.7):
+        b.box((0.2, 0.2, 3.1), (sx, -7.8, 1.55), white)
+    b.box((8.0, 4.0, 0.16), (0, -7.0, 0.08), concrete)
+    b.box((7.0, 0.16, 0.9), (0, -5.1, 3.85), navy)
+    letters(b, 0, -5.2, 3.85, 6.0, paint)
+    b.box((15.0, 13.0, 7.5), (24.5, 1.5, 3.75), brick2)
+    b.box((15.4, 13.4, 0.4), (24.5, 1.5, 7.6), white)
+    b.box((3.0, 0.14, 2.4), (24.5, -5.03, 1.2), navy)
+    b.cylinder(0.06, 9.0, (-8.0, -10.0, 4.5), steel, segments=5)
+    b.box((1.5, 0.04, 0.9), (-7.2, -10.0, 8.4), navy)
+    b.box((1.5, 0.05, 0.3), (-7.2, -10.0, 8.1), sign_red)
+    done(b)
+
+    # --- motel: a row of rooms, an office and a tall sign
+    b = Builder("town_motel")
+    b.box((36.0, 6.0, 3.0), (0, 0, 1.5), cream)
+    b.box((36.6, 8.6, 0.2), (0, -1.0, 3.1), teal)
+    b.box((36.0, 2.2, 0.14), (0, -4.1, 0.07), concrete)
+    for i in range(9):
+        x0 = -16.0 + i * 4.0
+        b.box((0.95, 0.1, 2.05), (x0 - 0.9, -3.02, 1.1), teal if i % 2 else orange)
+        b.box((1.5, 0.1, 1.1), (x0 + 0.8, -3.02, 1.7), glass)
+        b.box((0.8, 0.5, 0.4), (x0 + 0.8, -3.2, 0.85), alu)
+        b.box((0.1, 0.1, 3.0), (x0 - 2.0, -5.1, 1.5), white)
+    b.box((7.0, 8.0, 3.4), (-21.5, -1.0, 1.7), stone)
+    b.box((7.4, 8.4, 0.25), (-21.5, -1.0, 3.5), teal)
+    b.box((4.5, 0.12, 2.0), (-21.5, -5.02, 1.5), glass)
+    b.cylinder(0.16, 10.0, (-27.0, -9.0, 5.0), steel, segments=6)
+    b.box((4.4, 0.4, 2.0), (-27.0, -9.0, 9.0), teal)
+    letters(b, -27.0, -9.24, 9.0, 3.6, paint, hgt=0.9)
+    b.box((3.0, 0.4, 0.8), (-27.0, -9.0, 7.4), lamp)
+    b.face([Vector((-25.3, -9.0, 6.3)), Vector((-28.7, -9.0, 6.3)), Vector((-27.0, -9.0, 5.2))], orange, normal=(0, -1, 0))
+    done(b)
+
+    # --- cotton gin / warehouse and its bales
+    b = Builder("town_gin")
+    _gable(b, (26.0, 14.0, 6.5), (0, 0, 0), galv, tin, pitch=0.2)
+    b.box((26.0, 5.0, 0.12), (0, -9.4, 4.2), tin, Matrix.Rotation(0.12, 4, "X"))
+    for i in range(6):
+        b.box((0.16, 0.16, 3.9), (-12.5 + i * 5.0, -11.7, 1.95), steel)
+    for dx in (-7.0, 3.0):
+        b.box((4.6, 0.14, 4.2), (dx, -7.03, 2.1), tan)
+        for i in range(1, 6):
+            b.box((4.6, 0.16, 0.05), (dx, -7.03, i * 0.7), steel)
+    b.cylinder(1.2, 5.0, (10.0, 2.0, 9.2), galv, segments=10)
+    b.cylinder(1.25, 1.2, (10.0, 2.0, 12.3), galv, segments=10, radius2=0.2)
+    _tube(b, (10.0, 2.0, 11.0), (2.0, 9.5, 3.0), 0.35, galv, 6)
+    b.box((9.0, 0.16, 1.2), (0, -7.1, 5.6), white)
+    letters(b, 0, -7.2, 5.6, 7.5, dark, hgt=0.7)
+    done(b)
+    for name, tarp in (("cotton_module", sky), ("cotton_module2", mustard)):
+        b = Builder("town_" + name)
+        b.box((2.4, 9.6, 2.3), (0, 0, 1.15), paint)
+        b.box((2.5, 9.7, 0.5), (0, 0, 2.2), tarp)
+        done(b)
+
+    # --- football: bleachers, light mast, goal post, scoreboard, pitch markings
+    b = Builder("town_bleachers")
+    for i in range(6):
+        b.box((30.0, 0.9, 0.12), (0, i * 0.9, 0.5 + i * 0.55), alu)
+        b.box((30.0, 0.1, 0.5 + i * 0.55), (0, i * 0.9 + 0.4, (0.5 + i * 0.55) / 2), steel)
+    for sx in range(7):
+        b.box((0.1, 5.4, 0.1), (-15.0 + sx * 5.0, 2.5, 1.9), steel, Matrix.Rotation(0.55, 4, "X"))
+    b.box((30.0, 0.08, 1.0), (0, 5.3, 4.2), steel)
+    b.box((8.0, 2.6, 2.6), (0, 6.2, 5.6), white)
+    b.box((7.0, 0.1, 1.0), (0, 4.88, 5.8), glass)
+    for sx in (-3.5, 3.5):
+        b.box((0.16, 0.16, 4.4), (sx, 6.2, 2.2), steel)
+    done(b)
+    b = Builder("town_light_mast")
+    b.cylinder(0.22, 20.0, (0, 0, 10.0), galv, segments=6, radius2=0.12)
+    b.box((4.6, 0.3, 1.6), (0, -0.2, 20.4), steel, Matrix.Rotation(-0.3, 4, "X"))
+    for i in range(4):
+        for k in range(2):
+            b.box((0.8, 0.12, 0.55), (-1.65 + i * 1.1, -0.42 + k * 0.2, 20.05 + k * 0.7), lamp, Matrix.Rotation(-0.3, 4, "X"))
+    done(b)
+    b = Builder("town_goal_post")
+    b.cylinder(0.1, 3.0, (0, 0.6, 1.5), mustard, segments=6)
+    b.cylinder(0.08, 5.6, (0, 0.6, 3.0), mustard, axis="X", segments=6)
+    for sx in (-2.8, 2.8):
+        b.cylinder(0.07, 6.0, (sx, 0.6, 6.0), mustard, segments=6)
+    done(b)
+    b = Builder("town_scoreboard")
+    for sx in (-2.6, 2.6):
+        b.cylinder(0.14, 6.0, (sx, 0, 3.0), steel, segments=6)
+    b.box((7.0, 0.4, 3.4), (0, 0, 6.2), navy)
+    b.box((6.4, 0.44, 0.7), (0, 0, 7.3), paint)
+    for sx in (-2.0, 0, 2.0):
+        b.box((1.2, 0.46, 1.0), (sx, 0, 5.7), dark)
+        b.box((0.5, 0.48, 0.7), (sx, 0, 5.7), lamp)
+    done(b)
+    b = Builder("town_p_field_lines")      # 110 x 49 m, the long axis along X
+    for i in range(13):
+        b.box((0.12, 48.8, 0.02), (-45.7 + i * 7.62, 0, 0.05), paint)
+    for sy in (-1, 1):
+        b.box((109.7, 0.14, 0.02), (0, sy * 24.4, 0.05), paint)
+    for sx in (-1, 1):
+        b.box((0.14, 48.8, 0.02), (sx * 54.85, 0, 0.05), paint)
+        b.box((9.0, 48.6, 0.02), (sx * 50.3, 0, 0.045), navy)
+    done(b)
+
+    # --- rodeo: chutes with the announcer's box
+    b = Builder("town_rodeo_chutes")
+    for i in range(5):
+        b.box((0.14, 3.0, 2.0), (-6.0 + i * 3.0, 0, 1.0), steel)
+        for z in (0.5, 1.0, 1.5):
+            b.box((3.0, 0.08, 0.1), (-4.5 + min(i, 3) * 3.0, -1.5, z), hide)
+    b.box((12.4, 0.1, 0.12), (0, 1.5, 2.0), steel)
+    for sx in (-5.0, 5.0):
+        b.box((0.2, 0.2, 4.2), (sx, 2.6, 2.1), old_wood)
+    b.box((11.0, 3.0, 0.16), (0, 2.6, 3.2), wood)
+    b.box((11.0, 3.0, 2.2), (0, 2.6, 4.4), white)
+    b.box((9.0, 0.1, 1.0), (0, 1.08, 4.6), glass)
+    b.box((11.6, 3.6, 0.12), (0, 2.6, 5.6), tin, Matrix.Rotation(0.08, 4, "X"))
+    b.box((8.0, 0.14, 0.9), (0, 1.0, 6.2), barn_red)
+    letters(b, 0, 0.9, 6.2, 6.8, paint, hgt=0.5)
+    done(b)
+
+    # --- fences, 6 m panels along X (stretched along X in the game to fit)
+    b = Builder("town_fence_picket")
+    for i in range(3):
+        b.box((0.1, 0.1, 1.05), (-3.0 + i * 3.0, 0, 0.52), white)
+    for z in (0.35, 0.8):
+        b.box((6.0, 0.05, 0.08), (0, 0, z), white)
+    for i in range(20):
+        b.box((0.11, 0.03, 0.95), (-2.85 + i * 0.3, -0.04, 0.5), white)
+    done(b)
+    b = Builder("town_fence_chain")
+    for i in range(3):
+        b.cylinder(0.04, 1.5, (-3.0 + i * 3.0, 0, 0.75), galv, segments=5)
+    b.box((6.0, 0.04, 0.04), (0, 0, 1.48), galv)
+    mesh_mat = mat("town_chainlink", (0.62, 0.64, 0.64), rough=0.6, metal=0.4, double=True)
+    for i in range(12):
+        b.box((0.015, 0.015, 1.4), (-2.75 + i * 0.5, 0, 0.72), mesh_mat)
+    for z in (0.25, 0.6, 0.95, 1.3):
+        b.box((6.0, 0.012, 0.015), (0, 0, z), mesh_mat)
+    done(b)
+    b = Builder("town_fence_wood")
+    for i in range(3):
+        b.box((0.12, 0.12, 1.9), (-3.0 + i * 3.0, 0.06, 0.95), old_wood)
+    for i in range(24):
+        b.box((0.235, 0.03, 1.75 + 0.06 * ((i * 7) % 3)), (-2.875 + i * 0.25, 0, 0.9), wood if (i * 5) % 7 else old_wood)
+    done(b)
+    b = Builder("town_fence_pipe")
+    for i in range(3):
+        b.cylinder(0.06, 1.6, (-3.0 + i * 3.0, 0, 0.8), steel, segments=5)
+    for z in (0.4, 0.8, 1.2, 1.56):
+        b.cylinder(0.04, 6.0, (0, 0, z), steel, axis="X", segments=5)
+    done(b)
+    b = Builder("town_fence_iron")
+    for z in (0.2, 1.2):
+        b.box((6.0, 0.04, 0.05), (0, 0, z), black)
+    for i in range(25):
+        b.box((0.03, 0.03, 1.35 if i % 6 else 1.6), (-3.0 + i * 0.25, 0, 0.7), black)
+    done(b)
+
+    # --- outbuildings
+    b = Builder("town_shed_a")
+    _shed(b, (3.0, 3.6, 2.1), (0, 0, 0), galv, tin, steel, door=(1.2, 1.8))
+    done(b)
+    b = Builder("town_shed_b")
+    b.box((2.6, 2.2, 2.2), (0, 0, 1.1), barn_red)
+    b.box((3.0, 2.6, 0.08), (0, 0, 2.4), shingle, Matrix.Rotation(0.2, 4, "X"))
+    b.box((1.0, 0.08, 1.8), (0, -1.11, 0.9), white)
+    done(b)
+    b = Builder("town_shed_c")
+    b.box((4.4, 3.0, 2.3), (0, 0, 1.15), old_wood)
+    b.box((4.9, 3.5, 0.08), (0, 0, 2.45), tin, Matrix.Rotation(-0.14, 4, "X"))
+    b.box((1.6, 0.08, 1.9), (-0.8, -1.52, 0.95), dark)
+    b.box((1.4, 0.5, 0.9), (1.4, -1.8, 0.45), wood)
+    done(b)
+    b = Builder("town_carport")
+    for sx in (-1.7, 1.7):
+        for sy in (-2.6, 2.6):
+            b.box((0.1, 0.1, 2.4), (sx, sy, 1.2), steel)
+    b.box((3.9, 5.8, 0.1), (0, 0, 2.5), alu, Matrix.Rotation(0.05, 4, "Y"))
+    done(b)
+    b = Builder("town_propane")
+    b.cylinder(0.5, 2.0, (0, 0, 0.85), white, axis="X", segments=10)
+    for sx in (-1, 1):
+        b.cylinder(0.5, 0.3, (sx * 1.15, 0, 0.85), white, axis="X", segments=10, radius2=0.25) if sx > 0 else \
+            b.cylinder(0.25, 0.3, (sx * 1.15, 0, 0.85), white, axis="X", segments=10, radius2=0.5)
+        b.box((0.3, 0.8, 0.35), (sx * 0.7, 0, 0.17), block)
+    b.cylinder(0.14, 0.2, (0, 0, 1.42), steel, segments=6)
+    done(b)
+    b = Builder("town_pool")
+    b.cylinder(2.3, 1.2, (0, 0, 0.6), sky, segments=14, cap_mat=pond)
+    b.cylinder(2.38, 0.12, (0, 0, 1.2), white, segments=14, cap_mat=pond)
+    b.box((0.5, 0.9, 1.3), (2.6, 0, 0.65), alu)
+    done(b)
+    b = Builder("town_water_tank")
+    b.cylinder(1.3, 2.2, (0, 0, 1.1), galv, segments=12)
+    b.cylinder(1.35, 0.4, (0, 0, 2.4), galv, segments=12, radius2=0.15)
+    done(b)
+    b = Builder("town_billboard")
+    for sx in (-3.5, 3.5):
+        b.cylinder(0.16, 7.0, (sx, 0.2, 3.5), old_wood, segments=6)
+        _tube(b, (sx, 2.2, 0), (sx, 0.2, 5.0), 0.08, old_wood, 4)
+    b.box((11.0, 0.2, 4.2), (0, 0, 7.0), cream)
+    b.box((11.0, 0.22, 1.2), (0, 0, 5.5), sign_red)
+    b.cylinder(1.3, 0.24, (-3.0, 0, 7.6), mustard, axis="Y", segments=12)
+    letters(b, 1.5, -0.13, 7.7, 6.0, dark, hgt=0.8)
+    letters(b, 0, -0.13, 5.5, 8.5, paint, hgt=0.6)
+    done(b)
+    b = Builder("town_dumpster")
+    b.box((2.0, 1.3, 1.2), (0, 0, 0.7), green)
+    b.box((2.1, 1.4, 0.08), (0, 0.05, 1.36), dark, Matrix.Rotation(-0.12, 4, "X"))
+    done(b)
+    b = Builder("town_street_lamp")
+    b.cylinder(0.09, 6.0, (0, 0, 3.0), black, segments=6, radius2=0.06)
+    _tube(b, (0, 0, 5.9), (0, -1.5, 6.3), 0.05, black, 4)
+    b.box((0.35, 0.8, 0.14), (0, -1.6, 6.25), black)
+    b.box((0.25, 0.6, 0.05), (0, -1.6, 6.16), lamp)
+    done(b)
+    b = Builder("town_stop_sign")
+    b.cylinder(0.04, 2.3, (0, 0, 1.15), galv, segments=5)
+    b.cylinder(0.38, 0.04, (0, -0.05, 2.2), sign_red, axis="Y", segments=8)
+    b.box((0.45, 0.05, 0.14), (0, -0.07, 2.2), paint)
+    done(b)
+    b = Builder("town_power_pole")
+    b.cylinder(0.15, 9.0, (0, 0, 4.5), old_wood, segments=6, radius2=0.1)
+    b.box((2.4, 0.1, 0.12), (0, 0, 8.4), old_wood)
+    for sx in (-1.0, 0.0, 1.0):
+        b.cylinder(0.05, 0.2, (sx, 0, 8.56), glass, segments=5)
+    b.cylinder(0.25, 0.7, (0.35, 0, 7.2), steel, segments=8)
+    done(b)
+    b = Builder("town_flagpole")
+    b.cylinder(0.07, 10.0, (0, 0, 5.0), alu, segments=6, radius2=0.04)
+    b.box((1.9, 0.04, 0.4), (1.0, 0, 9.55), sign_red)
+    b.box((1.9, 0.04, 0.4), (1.0, 0, 9.15), paint)
+    b.box((0.7, 0.05, 0.8), (0.4, 0, 9.35), navy)
+    b.cylinder(0.4, 0.3, (0, 0, 0.15), concrete, segments=8)
+    done(b)
+    b = Builder("town_monument")
+    b.box((2.0, 2.0, 0.5), (0, 0, 0.25), stone)
+    b.box((1.3, 1.3, 1.4), (0, 0, 1.2), stone)
+    frustum(b, 0.9, 0.9, 0.3, 0.3, 1.9, 5.0, grave)
+    done(b)
+    b = Builder("town_gazebo")
+    b.cylinder(3.0, 0.5, (0, 0, 0.25), white, segments=8, cap_mat=wood)
+    for i in range(8):
+        a = math.tau * (i + 0.5) / 8
+        b.box((0.14, 0.14, 2.6), (math.cos(a) * 2.75, math.sin(a) * 2.75, 1.8), white)
+    b.cylinder(3.4, 1.6, (0, 0, 3.9), green, segments=8, radius2=0.15)
+    done(b)
+    b = Builder("town_basketball")
+    b.cylinder(0.07, 3.2, (0, 0, 1.6), steel, segments=5)
+    b.box((1.4, 0.06, 0.9), (0, -0.5, 3.2), paint)
+    b.cylinder(0.24, 0.04, (0, -0.85, 2.95), orange, segments=8)
+    _tube(b, (0, 0, 3.1), (0, -0.5, 3.1), 0.04, steel, 4)
+    done(b)
+    b = Builder("town_graves")           # a 12 x 9 m plot of a cemetery
+    for i in range(5):
+        for k in range(3):
+            if rnd.random() < 0.85:
+                x, y = -4.8 + i * 2.4 + rnd.uniform(-0.2, 0.2), -3.0 + k * 3.0
+                kind = rnd.random()
+                if kind < 0.55:
+                    b.box((0.7, 0.16, rnd.uniform(0.6, 1.0)), (x, y, 0.4), grave, Matrix.Rotation(rnd.uniform(-0.08, 0.08), 4, "Y"))
+                elif kind < 0.8:
+                    b.box((0.16, 0.14, 1.3), (x, y, 0.65), paint)
+                    b.box((0.7, 0.14, 0.16), (x, y, 0.95), paint)
+                else:
+                    b.box((0.9, 0.5, 0.3), (x, y, 0.15), grave)
+                    frustum(b, 0.5, 0.3, 0.2, 0.15, 0.3, 1.5, grave, x, y)
+    done(b)
+
+    # --- vehicles
+    for name, body_col in (("sedan", navy), ("sedan2", cream), ("sedan3", green), ("sedan4", rust)):
+        b = Builder("town_" + name)
+        b.box((1.8, 4.5, 0.55), (0, 0, 0.62), body_col)
+        b.box((1.66, 2.3, 0.55), (0, 0.15, 1.15), body_col)
+        b.box((1.68, 2.0, 0.36), (0, 0.15, 1.2), glass)
+        b.box((1.82, 0.12, 0.18), (0, -2.26, 0.5), steel)
+        b.box((1.82, 0.12, 0.18), (0, 2.26, 0.5), steel)
+        for sx in (-0.82, 0.82):
+            for sy in (-1.4, 1.4):
+                b.cylinder(0.33, 0.24, (sx, sy, 0.33), rubber, axis="X", segments=10)
+        done(b)
+    b = Builder("town_police_car")
+    b.box((1.85, 4.7, 0.58), (0, 0, 0.64), paint)
+    b.box((1.87, 1.9, 0.5), (0, 0.1, 0.66), black)
+    b.box((1.7, 2.3, 0.55), (0, 0.15, 1.2), paint)
+    b.box((1.72, 2.0, 0.36), (0, 0.15, 1.24), glass)
+    b.box((1.1, 0.25, 0.14), (0, 0.1, 1.55), sign_red)
+    b.box((0.5, 0.27, 0.15), (0.3, 0.1, 1.55), navy)
+    for sx in (-0.84, 0.84):
+        for sy in (-1.45, 1.45):
+            b.cylinder(0.34, 0.24, (sx, sy, 0.34), rubber, axis="X", segments=10)
+    done(b)
+    b = Builder("town_school_bus")
+    b.box((2.4, 9.6, 2.0), (0, 0.6, 1.7), bus)
+    b.box((2.3, 1.6, 1.1), (0, -5.0, 1.25), bus)
+    b.box((2.42, 8.6, 0.6), (0, 0.8, 2.05), glass)
+    b.box((2.44, 9.6, 0.12), (0, 0.6, 1.3), black)
+    b.box((2.2, 0.1, 0.8), (0, -4.22, 2.1), glass)
+    b.box((2.46, 0.2, 0.3), (0, -5.8, 0.75), black)
+    for sx in (-1.1, 1.1):
+        for sy in (-4.0, 3.2):
+            b.cylinder(0.48, 0.3, (sx, sy, 0.48), rubber, axis="X", segments=10)
+    done(b)
+    b = Builder("town_flatbed")
+    b.box((2.2, 2.0, 1.5), (0, -2.4, 1.5), barn_red)
+    b.box((2.22, 1.3, 0.6), (0, -2.5, 1.85), glass)
+    b.box((2.1, 1.3, 0.8), (0, -3.9, 1.1), barn_red)
+    b.box((2.4, 4.6, 0.16), (0, 1.0, 1.15), wood)
+    b.box((2.4, 0.1, 0.9), (0, -1.3, 1.65), old_wood)
+    for sx in (-1.0, 1.0):
+        for sy in (-3.4, 1.8):
+            b.cylinder(0.5, 0.3, (sx, sy, 0.5), rubber, axis="X", segments=10)
+    done(b)
+    b = Builder("town_tractor")
+    b.box((1.0, 2.6, 0.8), (0, -0.5, 1.3), green)
+    b.box((1.3, 1.3, 1.5), (0, 1.0, 2.0), green)
+    b.box((1.32, 1.1, 0.8), (0, 1.0, 2.25), glass)
+    b.cylinder(0.06, 1.0, (0.3, -1.2, 2.2), black, segments=5)
+    for sx in (-0.85, 0.85):
+        b.cylinder(0.85, 0.45, (sx, 1.0, 0.85), rubber, axis="X", segments=12, cap_mat=mustard)
+        b.cylinder(0.45, 0.28, (sx * 0.8, -1.5, 0.45), rubber, axis="X", segments=10, cap_mat=mustard)
+    done(b)
+    b = Builder("town_stock_trailer")
+    b.box((2.2, 5.6, 1.9), (0, 0, 1.55), alu)
+    for z in (1.0, 1.5, 2.0):
+        b.box((2.24, 5.0, 0.12), (0, 0, z), black)
+    b.box((0.1, 1.6, 0.1), (0, -3.5, 0.7), steel)
+    for sx in (-1.05, 1.05):
+        for sy in (0.2, 1.2):
+            b.cylinder(0.36, 0.24, (sx, sy, 0.36), rubber, axis="X", segments=10)
+    done(b)
+    b = Builder("town_rv")
+    b.box((2.3, 6.4, 2.2), (0, 0, 1.75), paint)
+    b.box((2.32, 6.4, 0.3), (0, 0, 1.4), teal)
+    b.box((2.33, 1.4, 0.6), (0, -1.5, 2.1), glass)
+    b.box((2.33, 1.0, 0.6), (0, 1.6, 2.1), glass)
+    b.box((0.1, 1.5, 0.1), (0, -3.9, 0.7), steel)
+    for sx in (-1.05, 1.05):
+        b.cylinder(0.36, 0.24, (sx, 0.5, 0.36), rubber, axis="X", segments=10)
+    done(b)
+    b = Builder("town_boat")
+    b.loft([[Vector((-0.9, -2.4, 0.9)), Vector((0.9, -2.4, 0.9)), Vector((0.9, -2.4, 1.6)), Vector((-0.9, -2.4, 1.6))],
+            [Vector((-1.0, 0.8, 0.8)), Vector((1.0, 0.8, 0.8)), Vector((1.0, 0.8, 1.6)), Vector((-1.0, 0.8, 1.6))],
+            [Vector((-0.15, 2.6, 1.2)), Vector((0.15, 2.6, 1.2)), Vector((0.15, 2.6, 1.65)), Vector((-0.15, 2.6, 1.65))]], paint)
+    b.box((1.9, 3.0, 0.1), (0, -0.8, 1.62), sky)
+    b.box((0.5, 0.4, 0.9), (0, -2.6, 1.3), black)
+    b.box((1.6, 5.4, 0.12), (0, 0, 0.7), steel)
+    b.box((0.1, 1.6, 0.1), (0, 3.4, 0.7), steel)
+    for sx in (-0.95, 0.95):
+        b.cylinder(0.3, 0.2, (sx, -0.8, 0.3), rubber, axis="X", segments=10)
+    done(b)
+
+    # --- livestock and farm things
+    def animal(name, body_col, face_col, long_horns=False, lying=False, horse=False):
+        b = Builder("town_p_" + name)
+        z = 0.55 if lying else 1.15
+        L = 1.9 if not horse else 1.8
+        b.box((0.62, L, 0.7 if not horse else 0.62), (0, 0, z), body_col)
+        if not lying:
+            for sx in (-0.2, 0.2):
+                for sy in (-L / 2 + 0.2, L / 2 - 0.2):
+                    b.box((0.16, 0.18, 0.85 if not horse else 1.0), (sx, sy, 0.42 if not horse else 0.5), body_col)
+        hz = z + (0.25 if not horse else 0.75)
+        if horse:
+            b.box((0.3, 0.9, 0.34), (0, -L / 2 - 0.2, z + 0.45), body_col, Matrix.Rotation(-0.9, 4, "X"))
+        b.box((0.36, 0.6, 0.4), (0, -L / 2 - (0.3 if not horse else 0.65), hz), face_col)
+        b.box((0.1, 0.1, 0.7), (0, L / 2 + 0.03, z - 0.1), hide2)
+        if long_horns:
+            for sx in (-1, 1):
+                _tube(b, (sx * 0.15, -L / 2 - 0.2, hz + 0.2), (sx * 1.0, -L / 2 - 0.3, hz + 0.45), 0.05, cream, 4)
+        done(b)
+    animal("cow", hide, paint)
+    animal("cow2", hide2, hide2)
+    animal("cow3", hide, paint, lying=True)
+    animal("longhorn", weed, paint, long_horns=True)
+    animal("horse", hide, hide, horse=True)
+    animal("horse2", grave, grave, horse=True)
+    b = Builder("town_hay_bale")
+    b.cylinder(0.9, 1.5, (0, 0, 0.9), hay, axis="X", segments=12)
+    done(b)
+    b = Builder("town_hay_stack")
+    for i, (x, z) in enumerate(((-1.0, 0.9), (1.0, 0.9), (0, 2.45))):
+        b.cylinder(0.9, 1.5, (x, 0, z), hay, axis="Y", segments=12)
+    done(b)
+    b = Builder("town_trough")
+    b.box((2.6, 0.9, 0.6), (0, 0, 0.35), galv)
+    b.box((2.4, 0.7, 0.04), (0, 0, 0.6), pond)
+    done(b)
+
+    # --- small clutter (no collider)
+    b = Builder("town_p_mailbox")
+    b.box((0.09, 0.09, 1.1), (0, 0, 0.55), old_wood)
+    b.box((0.2, 0.48, 0.24), (0, -0.1, 1.2), alu)
+    b.box((0.03, 0.03, 0.2), (0.12, -0.2, 1.3), sign_red)
+    done(b)
+    for name, col in (("trash", green), ("trash2", steel)):
+        b = Builder("town_p_" + name)
+        b.cylinder(0.3, 0.9, (0, 0, 0.45), col, segments=8, radius2=0.34)
+        b.cylinder(0.36, 0.08, (0, 0, 0.94), dark, segments=8)
+        done(b)
+    b = Builder("town_p_bench")
+    b.box((1.8, 0.5, 0.08), (0, 0, 0.45), wood)
+    b.box((1.8, 0.08, 0.5), (0, 0.24, 0.8), wood)
+    for sx in (-0.8, 0.8):
+        b.box((0.08, 0.5, 0.45), (sx, 0, 0.22), black)
+    done(b)
+    b = Builder("town_p_hydrant")
+    b.cylinder(0.13, 0.7, (0, 0, 0.35), sign_red, segments=6)
+    b.cylinder(0.08, 0.4, (0, 0, 0.5), sign_red, axis="X", segments=5)
+    done(b)
+    b = Builder("town_p_planter")
+    b.box((1.2, 0.5, 0.5), (0, 0, 0.25), wood)
+    _blob(b, (0, 0, 0.7), (0.6, 0.3, 0.3), bush, rnd, segments=5, rings=3)
+    b.box((0.2, 0.2, 0.15), (0.3, 0, 0.9), pink)
+    b.box((0.2, 0.2, 0.15), (-0.3, 0, 0.88), mustard)
+    done(b)
+    b = Builder("town_p_newsbox")
+    b.box((0.5, 0.45, 1.0), (0, 0, 0.55), navy)
+    b.box((0.4, 0.05, 0.4), (0, -0.23, 0.8), glass)
+    done(b)
+    b = Builder("town_p_swing")
+    for sx in (-1.6, 1.6):
+        for sy in (-1, 1):
+            _tube(b, (sx, sy * 0.9, 0), (sx, 0, 2.3), 0.04, sign_red, 4)
+    _tube(b, (-1.6, 0, 2.3), (1.6, 0, 2.3), 0.04, sign_red, 4)
+    for sx in (-0.7, 0.7):
+        b.box((0.45, 0.2, 0.04), (sx, 0, 0.55), navy)
+        for k in (-0.2, 0.2):
+            b.box((0.015, 0.015, 1.75), (sx + k, 0, 1.42), steel)
+    done(b)
+    b = Builder("town_p_clothesline")
+    for sx in (-2.5, 2.5):
+        b.box((0.08, 0.08, 1.9), (sx, 0, 0.95), steel)
+        b.box((0.06, 1.2, 0.06), (sx, 0, 1.85), steel)
+    for sy in (-0.5, 0.5):
+        b.box((5.0, 0.01, 0.01), (0, sy, 1.86), dark)
+    for i, col in enumerate((paint, sky, sign_red, paint, mustard)):
+        b.box((0.7, 0.02, 0.8 - 0.1 * (i % 2)), (-1.8 + i * 0.9, 0.5 if i % 2 else -0.5, 1.45), col)
+    done(b)
+    b = Builder("town_p_doghouse")
+    gable_y(b, (0.9, 1.1, 0.6), (0, 0, 0), wood, shingle_red, over=0.12)
+    b.box((0.4, 0.04, 0.45), (0, -0.56, 0.25), dark)
+    done(b)
+    b = Builder("town_p_tires")
+    for i, (x, y, z) in enumerate(((0, 0, 0.12), (0.05, 0.03, 0.36), (0.7, 0.2, 0.12), (-0.1, 0.75, 0.12), (0.02, 0.01, 0.6))):
+        b.cylinder(0.36, 0.22, (x, y, z), rubber, segments=9)
+    done(b)
+    b = Builder("town_p_pallets")
+    for i in range(4):
+        b.box((1.2, 1.0, 0.14), (0.04 * i, 0.03 * i, 0.08 + i * 0.16), wood)
+    b.box((1.2, 1.0, 0.14), (1.5, 0.2, 0.08), old_wood)
+    done(b)
+    b = Builder("town_p_drums")
+    for i, (x, y, col) in enumerate(((0, 0, navy), (0.65, 0.1, rust), (0.3, 0.6, sign_red))):
+        b.cylinder(0.29, 0.88, (x, y, 0.44), col, segments=8)
+    done(b)
+    b = Builder("town_p_grill")
+    b.cylinder(0.3, 0.3, (0, 0, 0.85), black, axis="X", segments=8)
+    for sx in (-0.25, 0.25):
+        b.box((0.04, 0.04, 0.75), (sx, 0, 0.37), black)
+    b.box((0.5, 0.5, 0.04), (1.0, 0.2, 0.42), paint)
+    b.box((0.5, 0.04, 0.4), (1.0, 0.45, 0.65), paint)
+    for sx in (0.8, 1.2):
+        b.box((0.04, 0.04, 0.42), (sx, 0.2, 0.21), alu)
+    done(b)
+    b = Builder("town_p_picnic")
+    b.box((1.8, 0.75, 0.06), (0, 0, 0.76), wood)
+    for sy in (-0.65, 0.65):
+        b.box((1.8, 0.28, 0.05), (0, sy, 0.45), wood)
+    for sx in (-0.7, 0.7):
+        b.box((0.07, 1.5, 0.07), (sx, 0, 0.42), old_wood)
+        b.box((0.07, 0.07, 0.74), (sx, 0, 0.37), old_wood)
+    done(b)
+    b = Builder("town_p_bike")
+    for sy in (-0.5, 0.5):
+        b.cylinder(0.3, 0.04, (0, sy, 0.3), rubber, axis="X", segments=8)
+    _tube(b, (0, -0.5, 0.3), (0, 0.5, 0.3), 0.03, sign_red, 4)
+    _tube(b, (0, -0.4, 0.3), (0, -0.3, 0.85), 0.03, sign_red, 4)
+    done(b)
+    b = Builder("town_p_sign_sale")
+    b.box((0.06, 0.06, 1.2), (0, 0, 0.6), paint)
+    b.box((0.8, 0.04, 0.55), (0, -0.04, 1.05), sign_red)
+    b.box((0.6, 0.05, 0.15), (0, -0.05, 1.1), paint)
+    done(b)
+    b = Builder("town_p_bush")
+    _blob(b, (0, 0, 0.55), (0.9, 0.85, 0.6), bush, rnd, segments=6, rings=3)
+    done(b)
+    b = Builder("town_p_bush2")
+    _blob(b, (0, 0, 0.45), (0.8, 0.7, 0.5), sage, rnd, segments=6, rings=3)
+    _blob(b, (0.7, 0.3, 0.3), (0.5, 0.5, 0.35), sage, rnd, segments=5, rings=3)
+    done(b)
+    b = Builder("town_p_tumbleweed")
+    _blob(b, (0, 0, 0.45), (0.5, 0.5, 0.45), weed, rnd, segments=6, rings=3)
+    done(b)
+    b = Builder("town_p_flowers")
+    b.box((2.4, 0.7, 0.12), (0, 0, 0.06), hide2)
+    for i in range(7):
+        b.box((0.2, 0.2, 0.22), (-1.0 + i * 0.33, rnd.uniform(-0.2, 0.2), 0.22), (pink, mustard, paint, sign_red)[i % 4])
+    done(b)
+    b = Builder("town_p_weeds")
+    for i in range(7):
+        a = rnd.uniform(0, math.tau)
+        x, y = rnd.uniform(-0.9, 0.9), rnd.uniform(-0.9, 0.9)
+        b.face([Vector((x - 0.12 * math.cos(a), y - 0.12 * math.sin(a), 0)), Vector((x + 0.12 * math.cos(a), y + 0.12 * math.sin(a), 0)),
+                Vector((x + rnd.uniform(-0.2, 0.2), y + rnd.uniform(-0.2, 0.2), rnd.uniform(0.4, 0.8)))], spike)
+    done(b)
+    b = Builder("town_p_ac")
+    b.box((0.9, 0.9, 0.8), (0, 0, 0.45), alu)
+    b.cylinder(0.3, 0.04, (0, 0, 0.87), dark, segments=8)
+    done(b)
+    b = Builder("town_p_lawn_chairs")
+    for sx, col in ((-0.5, teal), (0.5, paint)):
+        b.box((0.5, 0.5, 0.05), (sx, 0, 0.38), col)
+        b.box((0.5, 0.05, 0.5), (sx, 0.25, 0.65), col)
+        for k in (-0.2, 0.2):
+            b.box((0.03, 0.5, 0.38), (sx + k, 0, 0.19), alu)
+    done(b)
+    b = Builder("town_p_parking")       # six bays of paint, 16.2 x 5 m
+    for i in range(7):
+        b.box((0.1, 5.0, 0.02), (-8.1 + i * 2.7, 0, 0.05), paint)
+    done(b)
+    b = Builder("town_p_crosswalk")     # 14 m across the highway
+    for i in range(12):
+        b.box((0.5, 3.0, 0.02), (-6.6 + i * 1.2, 0, 0.05), paint)
+    done(b)
+    b = Builder("town_p_pennants")      # a string of flags over a car lot, 16 m
+    for sx in (-8.0, 8.0):
+        b.cylinder(0.05, 5.0, (sx, 0, 2.5), steel, segments=5)
+    for i in range(16):
+        x = -7.5 + i
+        z = 4.9 - 0.9 * math.sin(math.pi * (i + 0.5) / 16)
+        b.face([Vector((x - 0.25, 0, z)), Vector((x + 0.25, 0, z)), Vector((x, 0, z - 0.55))],
+               mat("town_pennant%d" % (i % 3), ((0.85, 0.2, 0.15), (0.95, 0.85, 0.3), (0.2, 0.4, 0.7))[i % 3], rough=0.8, double=True))
+    done(b)
     export("town")
 
 

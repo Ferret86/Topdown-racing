@@ -66,7 +66,7 @@ var _place_shapes := {}
 var _cliff_meshes := {}
 var _cliff_shapes := {}
 var _cliff_mat: ShaderMaterial
-var _buildings: Array = []           # town buildings and trees: [model, x, y, z, yaw, scale]
+var _buildings: Array = []           # town buildings, trees and props: [model, x, y, z, yaw, scale, stretch along X]
 var _town_meshes := {}
 var _town_shapes := {}
 var start_place := 0                 # index of the place the career starts at
@@ -508,8 +508,7 @@ func _spawn_tile(key: Vector2i, d: Dictionary) -> void:
 		_spawn_place(root, index)
 	for index in feats.get("cliffs", []):
 		_spawn_cliff(root, index, rock_mat)
-	for index in feats.get("buildings", []):
-		_spawn_building(root, index)
+	_spawn_buildings(root, feats.get("buildings", []))
 
 
 func _add_multimesh(parent: Node, mesh: Mesh, buffer: PackedFloat32Array, material: Material = null) -> void:
@@ -802,29 +801,63 @@ func _setup_towns() -> void:
 		add_child(lines)
 
 
-func _spawn_building(root: Node3D, index: int) -> void:
-	var b: Array = _buildings[index]
-	var model: String = "town_" + String(b[0])
-	var mesh: Mesh = _town_meshes[model]
-	if not _town_shapes.has(model):
-		if model.begins_with("town_tree"):     # only the trunk stops a car
-			var trunk := CylinderShape3D.new()
-			trunk.radius = 0.35
-			trunk.height = 4.0
-			_town_shapes[model] = trunk
-		else:
-			_town_shapes[model] = mesh.create_trimesh_shape()
+## Everything a town puts into one tile. Each model is drawn as one MultiMesh; colliders
+## share one body. Small clutter (town_p_*) has none, trees stop a car only with the trunk,
+## fences are plain boxes, everything else collides with its own mesh.
+func _spawn_buildings(root: Node3D, indices: Array) -> void:
+	if indices.is_empty():
+		return
+	var groups := {}
 	var body := StaticBody3D.new()
-	body.transform = Transform3D(Basis(Vector3.UP, b[4]).scaled(Vector3.ONE * float(b[5])), Vector3(b[1], b[2], b[3]))
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	body.add_child(mi)
-	var cs := CollisionShape3D.new()
-	cs.shape = _town_shapes[model]
-	if model.begins_with("town_tree"):
-		cs.position.y = 2.0
-	body.add_child(cs)
 	root.add_child(body)
+	for index: int in indices:
+		var b: Array = _buildings[index]
+		var model: String = "town_" + String(b[0])
+		if not _town_meshes.has(model):
+			continue
+		var s := float(b[5])
+		var sx := float(b[6]) if b.size() > 6 else 1.0
+		var turn := Basis(Vector3.UP, b[4])
+		var origin := Vector3(b[1], b[2], b[3])
+		var xf := Transform3D(turn * Basis.from_scale(Vector3(s * sx, s, s)), origin)
+		if not groups.has(model):
+			groups[model] = []
+		groups[model].append(xf)
+		if model.begins_with("town_p_"):
+			continue
+		var cs := CollisionShape3D.new()
+		if model.begins_with("town_tree"):
+			if not _town_shapes.has("trunk"):
+				var trunk := CylinderShape3D.new()
+				trunk.radius = 0.35
+				trunk.height = 4.0
+				_town_shapes["trunk"] = trunk
+			cs.shape = _town_shapes["trunk"]
+			cs.transform = Transform3D(Basis.IDENTITY, origin + Vector3(0.0, 2.0, 0.0))
+		elif model.begins_with("town_fence"):
+			var box := BoxShape3D.new()
+			box.size = Vector3((12.0 if model == "town_fence" else 6.0) * s * sx, 1.5, 0.14)
+			cs.shape = box
+			cs.transform = Transform3D(turn, origin + Vector3(0.0, 0.75, 0.0))
+		else:
+			if not _town_shapes.has(model):
+				_town_shapes[model] = (_town_meshes[model] as Mesh).create_trimesh_shape()
+			cs.shape = _town_shapes[model]
+			cs.transform = Transform3D(turn.scaled_local(Vector3.ONE * s), origin)
+		body.add_child(cs)
+	for model: String in groups:
+		var list: Array = groups[model]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = _town_meshes[model]
+		mm.instance_count = list.size()
+		for i in list.size():
+			mm.set_instance_transform(i, list[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		if model.begins_with("town_p_") and not model.contains("cow") and not model.contains("horse"):
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if model in ["town_p_field_lines", "town_p_parking", "town_p_crosswalk"] else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		root.add_child(mmi)
 
 
 ## Arches, sea caves, overhangs and needles sculpted in Blender (tools/build_assets.py).

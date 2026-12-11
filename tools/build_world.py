@@ -74,6 +74,26 @@ def fbm(x, z, scale, seed, octaves=4):
     return total / norm
 
 
+def cellular(x, z, scale, seed):
+    """Voronoi cells: (random value per cell in 0..1, distance to the cell border in cells).
+    Gives rock its blocks and joints, where smooth noise only gives hills."""
+    jx, jz, val = _lattice(seed), _lattice(seed + 1), _lattice(seed + 2)
+    fx, fz = x / scale, z / scale
+    ix, iz = np.floor(fx).astype(np.int64), np.floor(fz).astype(np.int64)
+    d1 = np.full(np.shape(fx), 1e9)
+    d2 = np.full(np.shape(fx), 1e9)
+    v = np.zeros(np.shape(fx))
+    for oz in (-1, 0, 1):
+        for ox in (-1, 0, 1):
+            cx, cz = (ix + ox) & 255, (iz + oz) & 255
+            d = (ix + ox + jx[cx, cz] - fx) ** 2 + (iz + oz + jz[cx, cz] - fz) ** 2
+            closer = d < d1
+            d2 = np.where(closer, d1, np.minimum(d2, d))
+            v = np.where(closer, val[cx, cz], v)
+            d1 = np.where(closer, d, d1)
+    return v, np.sqrt(d2) - np.sqrt(d1)
+
+
 def smoothstep(a, b, v):
     t = np.clip((v - a) / (b - a), 0.0, 1.0)
     return t * t * (3 - 2 * t)
@@ -141,6 +161,10 @@ def rocky_height(X, Z):
     # a 2D-warped shoreline gives headlands, coves and the odd island
     Sw = (S + 150.0 * (fbm(X, Z, 360.0, 81, 3) - 0.5) + 190.0 * (fbm(X, Z, 150.0, 83, 2) - 0.5)
           + 9.0 * (fbm(X, Z, 17.0, 84, 2) - 0.5))
+    # the shoreline breaks along joints: blocks of rock step in and out
+    block, _edge = cellular(X, Z, 15.0, 101)
+    chip, _edge2 = cellular(X, Z, 6.5, 104)
+    Sw = Sw + 13.0 * (block - 0.5) + 4.5 * (chip - 0.5)
     plateau = 4.0 + 46.0 * fbm(X, Z, 620.0, 85, 2) + 7.0 * (fbm(X, Z, 280.0, 91, 3) - 0.5) \
         + 1.4 * (fbm(X, Z, 38.0, 92, 2) - 0.5)
     cove = smoothstep(0.60, 0.74, fbm(X, Z, 480.0, 87, 2))      # here the cliff relaxes into a ramp
@@ -152,13 +176,18 @@ def rocky_height(X, Z):
     face = face - 0.13 * np.abs(fbm(X, Z, 13.0, 93, 2) - 0.5) * 2.0 * np.sin(math.pi * t) * (1.0 - cove)
     # two rock ledges break up the face
     face = face + 0.05 * np.sin(face * math.pi * 3.0) * (1.0 - cove)
+    # ledges: every block breaks off at its own heights, so the face is stepped, not smooth
+    steps = 4.0
+    ledge = np.clip((np.floor(face * steps + block) - block + 0.35 * chip) / steps, 0.0, 1.0)
+    face = np.where(t >= 1.0, 1.0, face + (ledge - face) * 0.8 * (1.0 - cove))
     land = 0.5 + plateau * face
     sea = -15.0 * np.tanh(-Sw / 55.0)
     # skerries and sea stacks close to the shore
     # sea stacks: flat-topped pillars of the old shoreline, standing clear of the water
-    reef = smoothstep(0.61, 0.67, fbm(X, Z, 58.0, 89, 3)) * smoothstep(-170.0, -30.0, Sw)
-    low = smoothstep(0.52, 0.61, fbm(X, Z, 58.0, 89, 3)) * smoothstep(-170.0, -30.0, Sw)   # skerries
-    sea = sea + low * 9.0 + reef * (10.0 + 30.0 * fbm(X, Z, 140.0, 90, 2))
+    field = fbm(X, Z, 58.0, 89, 3) + 0.07 * (block - 0.5) + 0.03 * (chip - 0.5)
+    reef = smoothstep(0.625, 0.655, field) * smoothstep(-170.0, -30.0, Sw)
+    low = smoothstep(0.54, 0.60, field) * smoothstep(-170.0, -30.0, Sw)   # skerries
+    sea = sea + low * (7.0 + 4.0 * chip) + reef * (8.0 + 30.0 * fbm(X, Z, 140.0, 90, 2) + 5.0 * block)
     return np.where(Sw > 0, land, np.minimum(sea, 30.0))
 
 
@@ -377,7 +406,7 @@ while t < 2350.0:    # the line ends where the cliffs begin
 
 # ----------------------------------------------------------------- tiles ---
 def scatter(trng, count, x0, z0, height, dist, rocky, min_road, min_s, smin, smax, variants,
-            sink=0.0, cluster=None):
+            sink=0.0, cluster=None, shore=False):
     """Random props inside one tile as rows of x, y, z, yaw, scale, variant."""
     if count <= 0:
         return np.zeros((0, 6), np.float32)
@@ -400,6 +429,8 @@ def scatter(trng, count, x0, z0, height, dist, rocky, min_road, min_s, smin, sma
     # off the beach in the desert; on the rock coast anywhere dry that is not a cliff face
     ok = (bil(dist) > min_road) & (hy > 1.2) & (bil(np.hypot(gx, gz)) < 0.75)
     ok &= (pz - coast_z(px) > min_s) | (bil(rocky) > 0.6)
+    if shore:   # boulders fallen from the cliffs: in the surf and at the foot of the rock
+        ok = (hy > -1.2) & (hy < 4.5) & (bil(rocky) > 0.45)
     ok &= np.minimum(np.minimum(px - MIN_X, MAX_X - px), MAX_Z - pz) > 30.0
     for qx, qz in PLACE_XZ:
         ok &= (px - qx) ** 2 + (pz - qz) ** 2 > (PAD_RADIUS + 6.0) ** 2
@@ -432,6 +463,8 @@ def build_tile(tx, tz):
     rocks = np.vstack(rock_rows) if rock_rows else np.zeros((0, 6), np.float32)
     pebbles = scatter(trng, int(100 * (1.0 + high + rk)), x0, z0, hs, dist, rocky, ROAD_HALF_WIDTH - 2.0, 6.0,
                       0.12, 0.38, 4, 0.2)
+    boulders = scatter(trng, int(110 * rk), x0, z0, hs, dist, rocky, 0.0, 0.0, 1.8, 5.0, 4, 0.3,
+                       shore=True)
     shrubs = scatter(trng, int(250 * lush), x0, z0, hs, dist, rocky, ROAD_HALF_WIDTH - 1.0, 34.0, 0.8, 2.1, 3)
 
     # horizontal delta coding makes the smooth 16 bit heights compress well
@@ -441,8 +474,8 @@ def build_tile(tx, tz):
         delta.tobytes(),
         # ground mask, two interleaved channels: road, rock-coast weight
         (np.stack([road, rocky], axis=-1) * 255).astype(np.uint8).tobytes(),
-        struct.pack("<B3I", int(has_water), len(rocks), len(pebbles), len(shrubs)),
-        rocks.tobytes(), pebbles.tobytes(), shrubs.tobytes()])
+        struct.pack("<B4I", int(has_water), len(rocks), len(pebbles), len(shrubs), len(boulders)),
+        rocks.tobytes(), pebbles.tobytes(), shrubs.tobytes(), boulders.tobytes()])
     return blob, h, road[1:-1, 1:-1], rocks, rocky[1:-2:4, 1:-2:4]
 
 
@@ -471,7 +504,7 @@ print()
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 header_size = 16 + len(blobs) * 16
 with open(TILES, "wb") as f:
-    f.write(struct.pack("<4s3I", b"TDRW", 2, TILES_X, TILES_Z))
+    f.write(struct.pack("<4s3I", b"TDRW", 3, TILES_X, TILES_Z))
     offset = header_size
     for data, raw in blobs:
         f.write(struct.pack("<QII", offset, len(data), raw))

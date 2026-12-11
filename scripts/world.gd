@@ -57,6 +57,7 @@ var _water_mesh: PlaneMesh
 var _rock_meshes: Array[Mesh] = []
 var _rock_shapes: Array[Shape3D] = []
 var _shrub_meshes: Array[Mesh] = []
+var _boulder_mat: StandardMaterial3D
 var _pole_mesh: Mesh
 var _pole_shape: CylinderShape3D
 var _wire_mat: StandardMaterial3D
@@ -326,13 +327,14 @@ func _decode_tile(key: Vector2i, full: bool) -> Dictionary:
 	d["collider"] = inner
 	var o := count * 4
 	d["water"] = raw[o] != 0
-	var counts := [raw.decode_u32(o + 1), raw.decode_u32(o + 5), raw.decode_u32(o + 9)]
-	o += 13
+	var counts := [raw.decode_u32(o + 1), raw.decode_u32(o + 5), raw.decode_u32(o + 9), raw.decode_u32(o + 13)]
+	o += 17
 	var lists: Array[PackedFloat32Array] = []
 	for c in counts:
 		lists.append(raw.slice(o, o + c * 24).to_float32_array())
 		o += c * 24
-	d["rocks"] = lists[0]
+	d["rocks"] = lists[0] + lists[3]   # everything that needs a collider
+	d["boulder_buffers"] = _instance_buffers(lists[3], 4)
 	d["rock_buffers"] = _instance_buffers(lists[0], 4)
 	d["pebble_buffers"] = _instance_buffers(lists[1], 4)
 	d["shrub_buffers"] = _instance_buffers(lists[2], 3)
@@ -407,6 +409,7 @@ func _spawn_tile(key: Vector2i, d: Dictionary) -> void:
 	for v in 4:
 		_add_multimesh(root, _rock_meshes[v], d["rock_buffers"][v])
 		_add_multimesh(root, _rock_meshes[v], d["pebble_buffers"][v])
+		_add_multimesh(root, _rock_meshes[v], d["boulder_buffers"][v], _boulder_mat)
 	for v in 3:
 		_add_multimesh(root, _shrub_meshes[v], d["shrub_buffers"][v])
 	var rows: PackedFloat32Array = d["rocks"]
@@ -427,7 +430,7 @@ func _spawn_tile(key: Vector2i, d: Dictionary) -> void:
 		_spawn_place(root, index)
 
 
-func _add_multimesh(parent: Node, mesh: Mesh, buffer: PackedFloat32Array) -> void:
+func _add_multimesh(parent: Node, mesh: Mesh, buffer: PackedFloat32Array, material: Material = null) -> void:
 	if buffer.is_empty():
 		return
 	var mm := MultiMesh.new()
@@ -437,6 +440,7 @@ func _add_multimesh(parent: Node, mesh: Mesh, buffer: PackedFloat32Array) -> voi
 	mm.buffer = buffer
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
+	mmi.material_override = material
 	parent.add_child(mmi)
 
 
@@ -520,6 +524,10 @@ func _setup_terrain() -> void:
 	_sand_mat.shader = load("res://shaders/sand.gdshader")
 	_sand_mat.set_shader_parameter("noise_tex", _noise_tex)
 	_sand_mat.set_shader_parameter("ripple_normal", _make_noise(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.03, true))
+	var cracks := _make_noise(FastNoiseLite.TYPE_CELLULAR, 0.045, false)
+	(cracks.noise as FastNoiseLite).cellular_return_type = FastNoiseLite.RETURN_DISTANCE2_SUB
+	(cracks.noise as FastNoiseLite).fractal_octaves = 1
+	_sand_mat.set_shader_parameter("crack_tex", cracks)
 	_sand_mat.set_shader_parameter("tile_cell", cell)
 	_sand_mat.set_shader_parameter("tile_samples", float(_n))
 	_terrain_physics = PhysicsMaterial.new()
@@ -586,6 +594,9 @@ func _setup_props() -> void:
 		var mesh: Mesh = rocks["rock_%d" % v]
 		_rock_meshes.append(mesh)
 		_rock_shapes.append(mesh.create_convex_shape(true, true))
+	_boulder_mat = StandardMaterial3D.new()   # dark wet rock of the cliff coast
+	_boulder_mat.albedo_color = Color(0.36, 0.36, 0.38)
+	_boulder_mat.roughness = 0.85
 	var shrubs := _meshes_from("res://assets/models/shrubs.glb")
 	for v in 3:
 		_shrub_meshes.append(shrubs["shrub_%d" % v])

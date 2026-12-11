@@ -10,6 +10,7 @@ uniform vec3 sand_dark : source_color = vec3(0.80, 0.66, 0.45);
 uniform vec3 sand_wet : source_color = vec3(0.58, 0.45, 0.30);
 uniform vec3 road_tint : source_color = vec3(0.95, 0.86, 0.68);
 uniform float ripple_strength = 0.32;
+uniform sampler2D crack_tex : filter_linear_mipmap, repeat_enable;
 uniform vec3 heath_a : source_color = vec3(0.36, 0.42, 0.20);
 uniform vec3 heath_b : source_color = vec3(0.52, 0.50, 0.27);
 uniform vec3 rock_dark : source_color = vec3(0.27, 0.28, 0.31);
@@ -53,15 +54,35 @@ void fragment() {
 	vec3 heath = mix(heath_a, heath_b, clamp(n_low * 0.9 + n_hi * 0.5 - 0.2, 0.0, 1.0));
 	heath *= 0.88 + 0.24 * n_mid;
 	heath = mix(heath, track_dirt * (0.92 + 0.12 * n_hi), road * 0.85);
-	float strata = texture(noise_tex, vec2(wpos.y / 7.0 + n_mid * 0.25, dot(wpos.xz, vec2(0.004, 0.003)))).r;
-	float strata_fine = texture(noise_tex, vec2(wpos.y / 1.3, dot(wpos.xz, vec2(0.02, 0.013)))).r;
-	vec3 rock = mix(rock_dark, rock_light, clamp(strata * 1.5 - 0.3 + (strata_fine - 0.5) * 0.5, 0.0, 1.0));
-	float steep = 1.0 - smoothstep(0.72, 0.93, up + (n_hi - 0.5) * 0.10);
+	// Rock is drawn with hard facets: the true face normal of each triangle replaces the
+	// smooth terrain normal, so cliffs read as broken stone instead of soft hills.
+	vec3 facet = normalize(cross(dFdy(VERTEX), dFdx(VERTEX)));
+	float facet_up = (INV_VIEW_MATRIX * vec4(facet, 0.0)).y;
+	float steep = 1.0 - smoothstep(0.80, 0.88, mix(up, facet_up, 0.35 * mask.g) + (n_hi - 0.5) * 0.08);
 	// bare, wave-washed rock along the shore
-	steep = max(steep, mask.g * (1.0 - smoothstep(0.9, 2.6, wpos.y + n_mid * 1.2)));
+	steep = max(steep, mask.g * (1.0 - smoothstep(0.9, 2.4, wpos.y + n_mid * 1.0)));
+
+	// bedding: hard-edged layers, each with its own tone, slightly tilted and faulted
+	float layer = wpos.y * 0.50 + wpos.x * 0.035 + n_mid * 0.9 + floor(n_low * 5.0) * 0.37;
+	layer += 0.38 * sin(layer * 2.3);   // beds of uneven thickness
+	float bedding = fract(layer);
+	float tone = texture(noise_tex, vec2(floor(layer) * 0.173, 0.31)).r;
+	vec3 rock = mix(rock_dark, rock_light, clamp(tone * 1.7 - 0.35, 0.0, 1.0));
+	rock *= mix(0.66, 1.0, smoothstep(0.0, 0.07, bedding));        // shadowed joint under every bedding
+	rock *= 1.0 + 0.10 * smoothstep(0.80, 1.0, bedding);            // weathered top edge catches light
+	// joints: vertical cracks on the faces, a crazed pattern on flat rock
+	float wall = texture(crack_tex, vec2(wpos.x + wpos.z * 0.7 + n_mid * 2.5, wpos.y * 0.22 + n_hi * 0.6) / 8.0).r;
+	float slab = texture(crack_tex, (wpos.xz + n_mid * 3.0) / 9.0).r;
+	float joint = mix(wall, slab, smoothstep(0.55, 0.85, facet_up));
+	rock *= mix(0.62, 1.0, smoothstep(0.02, 0.10, joint));
+	rock *= 0.90 + 0.22 * n_hi;
+	// lichen and salt staining
+	rock = mix(rock, vec3(0.55, 0.52, 0.36), smoothstep(0.62, 0.80, n_mid) * 0.22 * smoothstep(3.0, 9.0, wpos.y));
 	vec3 coast_col = mix(heath, rock, steep);
 	col = mix(col, coast_col, max(rocky, steep * smoothstep(0.05, 0.3, mask.g)));
 	float bare = max(rocky, steep * mask.g);
+	float stone = steep * smoothstep(0.05, 0.3, mask.g);
+	NORMAL = normalize(mix(NORMAL, facet, stone));
 
 	// --- beach: damp band, freshly wetted sheen, submerged sand with caustics
 	float damp = 1.0 - smoothstep(0.30, 0.80 + 0.30 * n_mid, wpos.y);
@@ -88,12 +109,12 @@ void fragment() {
 	col *= 1.0 - 0.10 * bed * sin(wpos.z * 2.2 + wpos.x * 0.6 + n_mid * 9.0);
 
 	ALBEDO = col;
-	ROUGHNESS = mix(0.95, 0.16, sheen);
+	ROUGHNESS = mix(0.95, mix(0.16, 0.35, stone), sheen);
 	ROUGHNESS = mix(ROUGHNESS, 0.45, (1.0 - sheen) * soaked);
 	SPECULAR = mix(0.15, 0.7, soaked);
 
 	// wind ripples, elongated across the prevailing wind
 	vec2 ruv = mat2(vec2(0.906, 0.423), vec2(-0.423, 0.906)) * wpos.xz;
 	NORMAL_MAP = texture(ripple_normal, ruv * vec2(0.14, 0.045)).rgb;
-	NORMAL_MAP_DEPTH = ripple_strength * (1.0 - max(damp, soaked)) * (1.0 - road * 0.6) * (1.0 - 0.55 * bare);
+	NORMAL_MAP_DEPTH = ripple_strength * (1.0 - max(damp, soaked)) * (1.0 - road * 0.6) * (1.0 - 0.55 * bare) * (1.0 - stone);
 }

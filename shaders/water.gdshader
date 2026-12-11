@@ -13,6 +13,7 @@ uniform sampler2D normal_a : hint_normal, filter_linear_mipmap_anisotropic, repe
 uniform sampler2D normal_b : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D foam_tex : filter_linear_mipmap, repeat_enable;
 
+uniform float north_edge = -1e6;  // world border: the swell flattens into the far sea plane
 uniform float wave_scale = 1.0;  // 0 for the flat far-sea plane
 uniform vec3 absorption = vec3(0.62, 0.115, 0.17);  // per metre; red goes first -> turquoise
 uniform vec3 scatter_shallow : source_color = vec3(0.36, 0.86, 0.72);
@@ -40,7 +41,7 @@ float surface(vec2 xz, float t, out float crest_out) {
 	y += crest_out * 0.30 * wave_scale;
 
 	// open-water swell
-	float edge = 1.0 - smoothstep(world_size * 0.5 - 40.0, world_size * 0.5 - 4.0, max(abs(xz.x), abs(xz.y)));
+	float edge = smoothstep(north_edge + 4.0, north_edge + 40.0, xz.y);
 	float deep = smoothstep(1.5, 5.0, d0) * edge * wave_scale;
 	y += deep * (0.11 * sin(dot(xz, vec2(0.11, 0.20)) + t * 1.05)
 			+ 0.07 * sin(dot(xz, vec2(-0.19, 0.27)) + t * 1.42)

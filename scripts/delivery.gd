@@ -278,6 +278,9 @@ var _backing := 0.0
 ## Test driver: heads straight for the target and backs out when it gets wedged.
 func _drive() -> void:
 	var dt := 1.0 / Engine.physics_ticks_per_second
+	if Engine.get_physics_frames() % 1800 == 0:
+		var cp := car.global_position
+		print("AP tiles=%d pos=%s ground=%.1f speed=%.0f" % [world.loaded_tile_count(), cp, world.height_at(cp.x, cp.z), car.speed_kmh()])
 	var local: Vector3 = car.to_local(target_pos())
 	var dist := Vector2(local.x, local.z).length()
 	var speed: float = car.linear_velocity.length()

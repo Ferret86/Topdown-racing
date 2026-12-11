@@ -1,69 +1,146 @@
 extends Node3D
-## Builds the desert coast from assets/world/world.json (see tools/build_world.py):
-## terrain, sea, lighting, props and the race route.
+## The streamed game world (built by tools/build_world.py).
+##
+## Only the tiles around the focus (the car) exist at any time: terrain, sea, props and
+## colliders are created when a tile comes into range and freed when it falls behind.
+## Memory and draw cost therefore depend on the view, not on the size of the world.
+##   assets/world/world.json  global data: routes, roads, places, power line
+##   assets/world/tiles.bin   one compressed blob per 256 m tile
 
-const WATER_CELL := 1.5  ## sea mesh resolution in metres
+const TILE_PATH := "res://assets/world/tiles.bin"
+const WATER_CELL := 1.6       ## sea mesh resolution in metres
 const DEEP_WATER_Y := -1.3
+const LOAD_DIST := 250.0      ## tiles closer than this to the focus are loaded
+const KEEP_DIST := 380.0      ## ... and kept until they are this far away
+const MAX_JOBS := 3
+const HEIGHT_CACHE := 64      ## height grids kept for queries outside the loaded area
 
-var size := 1024.0
-var samples := 513
+var min_x := 0.0
+var min_z := 0.0
+var max_x := 0.0
+var max_z := 0.0
+var tiles_x := 1
+var tiles_z := 1
+var tile_cells := 128
 var cell := 2.0
+var tile_size := 256.0
 var road_half_width := 7.0
-var heights := PackedFloat32Array()
 var route := PackedVector3Array()
 var checkpoints := PackedInt32Array()
 var places: Array[Dictionary] = []   ## delivery locations: id, name, pos, yaw
+var roads: Array[PackedVector2Array] = []
+var overview: Texture2D              ## top-down map of the whole world, 8 m per pixel
+var focus_node: Node3D               ## tiles are streamed around this node
+var extra_focus: Array[Vector3] = [] ## further points that need terrain (fixed cameras)
 
 var _data: Dictionary
-var _height_tex: ImageTexture
-var _road_tex: ImageTexture
+var _h_min := 0.0
+var _h_range := 1.0
+var _n := 131                        # samples per tile side incl. one sample of margin
+var _offsets := PackedInt64Array()
+var _sizes := PackedInt32Array()
+var _raws := PackedInt32Array()
+var _tiles := {}                     # Vector2i -> {root: Node3D, h: PackedFloat32Array}
+var _jobs := {}                      # Vector2i -> true while a worker thread decodes it
+var _done: Array[Dictionary] = []
+var _mutex := Mutex.new()
+var _hcache := {}
+var _last_focus := Vector3(INF, INF, INF)
+var _features := {}                  # Vector2i -> {poles: [int], places: [int]}
+var _pole_xf: Array[Transform3D] = []
+
 var _noise_tex: NoiseTexture2D
+var _sand_mat: ShaderMaterial
+var _water_mat: ShaderMaterial
+var _tile_mesh: PlaneMesh
+var _water_mesh: PlaneMesh
+var _rock_meshes: Array[Mesh] = []
+var _rock_shapes: Array[Shape3D] = []
+var _shrub_meshes: Array[Mesh] = []
+var _pole_mesh: Mesh
+var _pole_shape: CylinderShape3D
+var _wire_mat: StandardMaterial3D
+var _place_meshes := {}
+var _place_shapes := {}
+var _terrain_physics: PhysicsMaterial
 var _beacons: Array[MeshInstance3D] = []
 
 
 func _ready() -> void:
 	var json: JSON = load("res://assets/world/world.json")
 	_data = json.data
-	size = _data["size"]
-	samples = int(_data["samples"])
-	cell = size / float(samples - 1)
+	min_x = _data["min_x"]
+	min_z = _data["min_z"]
+	tiles_x = int(_data["tiles_x"])
+	tiles_z = int(_data["tiles_z"])
+	tile_cells = int(_data["tile_cells"])
+	cell = _data["cell"]
+	tile_size = tile_cells * cell
+	max_x = min_x + tiles_x * tile_size
+	max_z = min_z + tiles_z * tile_size
+	_n = tile_cells + 3
+	_h_min = _data["h_min"]
+	_h_range = _data["h_range"]
 	road_half_width = _data["road_half_width"]
+	overview = load("res://assets/world/overview.png")
+	_read_index()
 
-	var raw := Marshalls.base64_to_raw(_data["height_f32"])
-	heights = raw.to_float32_array()
-	_height_tex = ImageTexture.create_from_image(
-			Image.create_from_data(samples, samples, false, Image.FORMAT_RF, raw))
-	_road_tex = ImageTexture.create_from_image(Image.create_from_data(
-			samples, samples, false, Image.FORMAT_R8, Marshalls.base64_to_raw(_data["road_u8"])))
 	for p in _data["route"]:
 		route.append(Vector3(p[0], p[1], p[2]))
 	for c in _data["checkpoints"]:
 		checkpoints.append(int(c))
+	for r in _data["roads"]:
+		var line := PackedVector2Array()
+		for p in r["points"]:
+			line.append(Vector2(p[0], p[1]))
+		roads.append(line)
 
 	_noise_tex = _make_noise(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.012, false)
 	_build_environment()
-	_build_terrain()
-	_build_water()
-	_build_rocks()
-	_build_shrubs()
-	_build_poles()
+	_setup_terrain()
+	_setup_water()
+	_setup_props()
+	_setup_places()
 	_build_route_markers()
-	_build_places()
+
+
+func _read_index() -> void:
+	var f := FileAccess.open(TILE_PATH, FileAccess.READ)
+	assert(f != null and f.get_buffer(4).get_string_from_ascii() == "TDRW", "missing or invalid tiles.bin")
+	f.get_32()  # version
+	assert(int(f.get_32()) == tiles_x and int(f.get_32()) == tiles_z)
+	for i in tiles_x * tiles_z:
+		_offsets.append(f.get_64())
+		_sizes.append(f.get_32())
+		_raws.append(f.get_32())
 
 
 # ---------------------------------------------------------------- queries ---
 
 func height_at(x: float, z: float) -> float:
-	var fx := clampf((x + size * 0.5) / cell, 0.0, samples - 1.001)
-	var fz := clampf((z + size * 0.5) / cell, 0.0, samples - 1.001)
+	var fx := clampf((x - min_x) / cell, 0.0, tiles_x * tile_cells - 0.001)
+	var fz := clampf((z - min_z) / cell, 0.0, tiles_z * tile_cells - 0.001)
+	var tx := int(fx) / tile_cells
+	var tz := int(fz) / tile_cells
+	var h := _heights_for(Vector2i(tx, tz))
+	fx += 1.0 - tx * tile_cells
+	fz += 1.0 - tz * tile_cells
 	var ix := int(fx)
 	var iz := int(fz)
-	var tx := fx - ix
-	var tz := fz - iz
-	var i := iz * samples + ix
-	var a := lerpf(heights[i], heights[i + 1], tx)
-	var b := lerpf(heights[i + samples], heights[i + samples + 1], tx)
-	return lerpf(a, b, tz)
+	var i := iz * _n + ix
+	var a := lerpf(h[i], h[i + 1], fx - ix)
+	var b := lerpf(h[i + _n], h[i + _n + 1], fx - ix)
+	return lerpf(a, b, fz - iz)
+
+
+func _heights_for(key: Vector2i) -> PackedFloat32Array:
+	if _tiles.has(key):
+		return _tiles[key]["h"]
+	if not _hcache.has(key):
+		if _hcache.size() >= HEIGHT_CACHE:
+			_hcache.erase(_hcache.keys()[0])
+		_hcache[key] = _decode_tile(key, false)["h"]
+	return _hcache[key]
 
 
 func route_dir(index: int) -> Vector3:
@@ -73,7 +150,6 @@ func route_dir(index: int) -> Vector3:
 	return d.normalized()
 
 
-## Transform on the route with -Z pointing along the driving direction.
 func route_transform(index: int, back_offset := 0.0, height := 0.8) -> Transform3D:
 	var n := route.size()
 	index = ((index % n) + n) % n
@@ -102,7 +178,19 @@ func nearest_route_index(pos: Vector3, hint := -1, window := 60) -> int:
 
 
 func is_out_of_bounds(pos: Vector3) -> bool:
-	return absf(pos.x) > 485.0 or pos.z > 485.0 or pos.z < -500.0 or pos.y < DEEP_WATER_Y
+	return (pos.x < min_x + 27.0 or pos.x > max_x - 27.0 or pos.z > max_z - 27.0
+			or pos.z < min_z + 12.0 or pos.y < DEEP_WATER_Y)
+
+
+## Parking spot of a place, facing out of the bay.
+func place_transform(index: int, height := 0.8) -> Transform3D:
+	var p: Dictionary = places[index]
+	var pos: Vector3 = p["pos"]
+	return Transform3D(Basis(Vector3.UP, p["yaw"]), pos + Vector3(0, height, 0))
+
+
+func loaded_tile_count() -> int:
+	return _tiles.size()
 
 
 func hide_checkpoint_beacons() -> void:
@@ -120,7 +208,245 @@ func set_active_checkpoint(cp: int) -> void:
 		_beacons[i].visible = true
 
 
-# ---------------------------------------------------------------- builders ---
+# -------------------------------------------------------------- streaming ---
+
+func _physics_process(_delta: float) -> void:
+	var points: Array[Vector3] = []
+	if focus_node != null:
+		points.append(focus_node.global_position)
+	points.append_array(extra_focus)
+	if points.is_empty():
+		return
+	# after a teleport the ground has to exist right away; otherwise tiles stream in
+	var jumped := points[0].distance_to(_last_focus) > 40.0
+	_last_focus = points[0]
+
+	var wanted := {}
+	for p in points:
+		var lo := _tile_of(p.x - LOAD_DIST, p.z - LOAD_DIST)
+		var hi := _tile_of(p.x + LOAD_DIST, p.z + LOAD_DIST)
+		for tz in range(lo.y, hi.y + 1):
+			for tx in range(lo.x, hi.x + 1):
+				var key := Vector2i(tx, tz)
+				var d := _tile_distance(key, p)
+				if d <= LOAD_DIST:
+					wanted[key] = minf(d, wanted.get(key, INF))
+
+	for key in _tiles.keys():
+		var far := true
+		for p in points:
+			if _tile_distance(key, p) <= KEEP_DIST:
+				far = false
+		if far:
+			_tiles[key]["root"].queue_free()
+			_hcache.erase(key)
+			_tiles.erase(key)
+
+	var missing: Array = []
+	for key in wanted:
+		if not _tiles.has(key):
+			missing.append(key)
+	missing.sort_custom(func(a, b): return wanted[a] < wanted[b])
+	if jumped:
+		for key in missing:
+			_spawn_tile(key, _decode_tile(key, true))
+		return
+	for key in missing:
+		if _jobs.size() >= MAX_JOBS:
+			break
+		if not _jobs.has(key):
+			_jobs[key] = true
+			WorkerThreadPool.add_task(_job.bind(key))
+
+	# hand over at most one finished tile per tick to keep frames even
+	_mutex.lock()
+	var d: Dictionary = {} if _done.is_empty() else _done.pop_front()
+	_mutex.unlock()
+	if not d.is_empty():
+		_jobs.erase(d["key"])
+		if wanted.has(d["key"]) and not _tiles.has(d["key"]):
+			_spawn_tile(d["key"], d)
+
+
+func _tile_of(x: float, z: float) -> Vector2i:
+	return Vector2i(clampi(floori((x - min_x) / tile_size), 0, tiles_x - 1),
+			clampi(floori((z - min_z) / tile_size), 0, tiles_z - 1))
+
+
+func _tile_origin(key: Vector2i) -> Vector2:
+	return Vector2(min_x + key.x * tile_size, min_z + key.y * tile_size)
+
+
+func _tile_distance(key: Vector2i, p: Vector3) -> float:
+	var o := _tile_origin(key)
+	var dx := maxf(maxf(o.x - p.x, p.x - o.x - tile_size), 0.0)
+	var dz := maxf(maxf(o.y - p.z, p.z - o.y - tile_size), 0.0)
+	return sqrt(dx * dx + dz * dz)
+
+
+func _job(key: Vector2i) -> void:
+	var d := _decode_tile(key, true)
+	_mutex.lock()
+	_done.append(d)
+	_mutex.unlock()
+
+
+## Reads one tile from the pack. Runs on worker threads: touches no nodes.
+func _decode_tile(key: Vector2i, full: bool) -> Dictionary:
+	var index := key.y * tiles_x + key.x
+	var f := FileAccess.open(TILE_PATH, FileAccess.READ)
+	f.seek(_offsets[index])
+	var raw := f.get_buffer(_sizes[index]).decompress(_raws[index], FileAccess.COMPRESSION_DEFLATE)
+	var count := _n * _n
+	var h := PackedFloat32Array()
+	h.resize(count)
+	var acc := 0
+	var k := _h_range / 65535.0
+	var lo := INF
+	var hi := -INF
+	for i in count:
+		acc = (acc + raw.decode_u16(i * 2)) & 0xFFFF
+		var v := acc * k + _h_min
+		h[i] = v
+		lo = minf(lo, v)
+		hi = maxf(hi, v)
+	var d := {"key": key, "h": h}
+	if not full:
+		return d
+	d["lo"] = lo
+	d["hi"] = hi
+	d["height_img"] = Image.create_from_data(_n, _n, false, Image.FORMAT_RF, h.to_byte_array())
+	d["road_img"] = Image.create_from_data(_n, _n, false, Image.FORMAT_R8, raw.slice(count * 2, count * 3))
+	# collider: the tile without its margin
+	var inner := PackedFloat32Array()
+	var side := tile_cells + 1
+	for row in side:
+		inner.append_array(h.slice((row + 1) * _n + 1, (row + 1) * _n + 1 + side))
+	d["collider"] = inner
+	var o := count * 3
+	d["water"] = raw[o] != 0
+	var counts := [raw.decode_u32(o + 1), raw.decode_u32(o + 5), raw.decode_u32(o + 9)]
+	o += 13
+	var lists: Array[PackedFloat32Array] = []
+	for c in counts:
+		lists.append(raw.slice(o, o + c * 24).to_float32_array())
+		o += c * 24
+	d["rocks"] = lists[0]
+	d["rock_buffers"] = _instance_buffers(lists[0], 4)
+	d["pebble_buffers"] = _instance_buffers(lists[1], 4)
+	d["shrub_buffers"] = _instance_buffers(lists[2], 3)
+	return d
+
+
+## Props are rows of x, y, z, yaw, scale, variant -> one MultiMesh buffer per variant.
+func _instance_buffers(rows: PackedFloat32Array, variants: int) -> Array[PackedFloat32Array]:
+	var out: Array[PackedFloat32Array] = []
+	for v in variants:
+		out.append(PackedFloat32Array())
+	for i in range(0, rows.size(), 6):
+		var s := rows[i + 4]
+		var c := cos(rows[i + 3]) * s
+		var sn := sin(rows[i + 3]) * s
+		out[int(rows[i + 5])].append_array(PackedFloat32Array([
+				c, 0.0, sn, rows[i], 0.0, s, 0.0, rows[i + 1], -sn, 0.0, c, rows[i + 2]]))
+	return out
+
+
+func _spawn_tile(key: Vector2i, d: Dictionary) -> void:
+	var origin := _tile_origin(key)
+	var centre := Vector3(origin.x + tile_size * 0.5, 0.0, origin.y + tile_size * 0.5)
+	var root := Node3D.new()
+	root.name = "Tile_%d_%d" % [key.x, key.y]
+	add_child(root)
+	_tiles[key] = {"root": root, "h": d["h"]}
+	_hcache.erase(key)
+
+	var height_tex := ImageTexture.create_from_image(d["height_img"])
+	var mat: ShaderMaterial = _sand_mat.duplicate()
+	mat.set_shader_parameter("height_tex", height_tex)
+	mat.set_shader_parameter("road_tex", ImageTexture.create_from_image(d["road_img"]))
+	mat.set_shader_parameter("tile_origin", origin)
+	var lo: float = d["lo"]
+	var hi: float = d["hi"]
+	var mi := MeshInstance3D.new()
+	mi.mesh = _tile_mesh
+	mi.material_override = mat
+	mi.position = centre
+	mi.custom_aabb = AABB(Vector3(-tile_size * 0.5, lo - 1.0, -tile_size * 0.5),
+			Vector3(tile_size, hi - lo + 2.0, tile_size))
+	root.add_child(mi)
+
+	var shape := HeightMapShape3D.new()
+	shape.map_width = tile_cells + 1
+	shape.map_depth = tile_cells + 1
+	shape.map_data = d["collider"]
+	var cs := CollisionShape3D.new()
+	cs.shape = shape
+	cs.scale = Vector3(cell, 1.0, cell)
+	var body := StaticBody3D.new()
+	body.physics_material_override = _terrain_physics
+	body.position = centre
+	body.add_child(cs)
+	root.add_child(body)
+
+	if d["water"]:
+		var wm: ShaderMaterial = _water_mat.duplicate()
+		wm.set_shader_parameter("height_tex", height_tex)
+		wm.set_shader_parameter("tile_origin", origin)
+		var sea := MeshInstance3D.new()
+		sea.mesh = _water_mesh
+		sea.material_override = wm
+		sea.position = centre
+		sea.custom_aabb = AABB(Vector3(-tile_size * 0.5, -2.0, -tile_size * 0.5), Vector3(tile_size, 4.0, tile_size))
+		sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(sea)
+
+	for v in 4:
+		_add_multimesh(root, _rock_meshes[v], d["rock_buffers"][v])
+		_add_multimesh(root, _rock_meshes[v], d["pebble_buffers"][v])
+	for v in 3:
+		_add_multimesh(root, _shrub_meshes[v], d["shrub_buffers"][v])
+	var rows: PackedFloat32Array = d["rocks"]
+	if rows.size() > 0:
+		var rocks := StaticBody3D.new()
+		for i in range(0, rows.size(), 6):
+			var rc := CollisionShape3D.new()
+			rc.shape = _rock_shapes[int(rows[i + 5])]
+			rc.transform = Transform3D(Basis(Vector3.UP, rows[i + 3]).scaled(Vector3.ONE * rows[i + 4]),
+					Vector3(rows[i], rows[i + 1], rows[i + 2]))
+			rocks.add_child(rc)
+		root.add_child(rocks)
+
+	var feats: Dictionary = _features.get(key, {})
+	if feats.has("poles"):
+		_spawn_poles(root, feats["poles"])
+	for index in feats.get("places", []):
+		_spawn_place(root, index)
+
+
+func _add_multimesh(parent: Node, mesh: Mesh, buffer: PackedFloat32Array) -> void:
+	if buffer.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = buffer.size() / 12
+	mm.buffer = buffer
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	parent.add_child(mmi)
+
+
+func _feature(pos: Vector3, kind: String, index: int) -> void:
+	var key := _tile_of(pos.x, pos.z)
+	if not _features.has(key):
+		_features[key] = {}
+	if not _features[key].has(kind):
+		_features[key][kind] = []
+	_features[key][kind].append(index)
+
+
+# ------------------------------------------------------------------ setup ---
 
 func _make_noise(type: FastNoiseLite.NoiseType, freq: float, normal: bool) -> NoiseTexture2D:
 	var noise := FastNoiseLite.new()
@@ -182,87 +508,53 @@ func _build_environment() -> void:
 	add_child(we)
 
 
-func _build_terrain() -> void:
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(size, size)
-	plane.subdivide_width = samples - 2
-	plane.subdivide_depth = samples - 2
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://shaders/sand.gdshader")
-	mat.set_shader_parameter("height_tex", _height_tex)
-	mat.set_shader_parameter("road_tex", _road_tex)
-	mat.set_shader_parameter("noise_tex", _noise_tex)
-	mat.set_shader_parameter("ripple_normal", _make_noise(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.03, true))
-	mat.set_shader_parameter("world_size", size)
-	mat.set_shader_parameter("samples", float(samples))
-	var mi := MeshInstance3D.new()
-	mi.name = "Terrain"
-	mi.mesh = plane
-	mi.material_override = mat
-	mi.custom_aabb = AABB(Vector3(-size * 0.5, -20.0, -size * 0.5), Vector3(size, 90.0, size))
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	add_child(mi)
-
-	var shape := HeightMapShape3D.new()
-	shape.map_width = samples
-	shape.map_depth = samples
-	shape.map_data = heights
-	var cs := CollisionShape3D.new()
-	cs.shape = shape
-	cs.scale = Vector3(cell, 1.0, cell)
-	var body := StaticBody3D.new()
-	body.name = "TerrainBody"
-	var pm := PhysicsMaterial.new()
-	pm.friction = 0.9
-	body.physics_material_override = pm
-	body.add_child(cs)
-	add_child(body)
+func _setup_terrain() -> void:
+	_tile_mesh = PlaneMesh.new()
+	_tile_mesh.size = Vector2(tile_size, tile_size)
+	_tile_mesh.subdivide_width = tile_cells - 1
+	_tile_mesh.subdivide_depth = tile_cells - 1
+	_sand_mat = ShaderMaterial.new()
+	_sand_mat.shader = load("res://shaders/sand.gdshader")
+	_sand_mat.set_shader_parameter("noise_tex", _noise_tex)
+	_sand_mat.set_shader_parameter("ripple_normal", _make_noise(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.03, true))
+	_sand_mat.set_shader_parameter("tile_cell", cell)
+	_sand_mat.set_shader_parameter("tile_samples", float(_n))
+	_terrain_physics = PhysicsMaterial.new()
+	_terrain_physics.friction = 0.9
 
 
-func _build_water() -> void:
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://shaders/water.gdshader")
-	mat.set_shader_parameter("height_tex", _height_tex)
-	mat.set_shader_parameter("noise_tex", _noise_tex)
-	mat.set_shader_parameter("normal_a", _make_noise(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.02, true))
-	mat.set_shader_parameter("normal_b", _make_noise(FastNoiseLite.TYPE_PERLIN, 0.035, true))
+func _setup_water() -> void:
+	_water_mesh = PlaneMesh.new()
+	_water_mesh.size = Vector2(tile_size, tile_size)
+	_water_mesh.subdivide_width = int(tile_size / WATER_CELL) - 1
+	_water_mesh.subdivide_depth = int(tile_size / WATER_CELL) - 1
+	_water_mat = ShaderMaterial.new()
+	_water_mat.shader = load("res://shaders/water.gdshader")
+	_water_mat.set_shader_parameter("noise_tex", _noise_tex)
+	_water_mat.set_shader_parameter("normal_a", _make_noise(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.02, true))
+	_water_mat.set_shader_parameter("normal_b", _make_noise(FastNoiseLite.TYPE_PERLIN, 0.035, true))
 	var foam := _make_noise(FastNoiseLite.TYPE_CELLULAR, 0.035, false)
 	(foam.noise as FastNoiseLite).cellular_return_type = FastNoiseLite.RETURN_DISTANCE2_SUB
 	(foam.noise as FastNoiseLite).fractal_octaves = 2
-	mat.set_shader_parameter("foam_tex", foam)
-	mat.set_shader_parameter("world_size", size)
-	mat.set_shader_parameter("samples", float(samples))
+	_water_mat.set_shader_parameter("foam_tex", foam)
+	_water_mat.set_shader_parameter("tile_cell", cell)
+	_water_mat.set_shader_parameter("tile_samples", float(_n))
+	_water_mat.set_shader_parameter("north_edge", min_z)
 
-	# finely tessellated strip along the coast: this is where the waves have geometry
-	var south := -size * 0.5
-	for i in samples * samples:
-		if heights[i] < 0.6:
-			south = maxf(south, -size * 0.5 + float(i / samples) * cell)
-	south += 6.0
-	var depth := south + size * 0.5
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(size, depth)
-	plane.subdivide_width = int(size / WATER_CELL)
-	plane.subdivide_depth = int(depth / WATER_CELL)
-	var mi := MeshInstance3D.new()
-	mi.name = "Sea"
-	mi.mesh = plane
-	mi.material_override = mat
-	mi.position = Vector3(0.0, 0.0, -size * 0.5 + depth * 0.5)
-	mi.custom_aabb = AABB(Vector3(-size * 0.5, -2.0, -depth * 0.5), Vector3(size, 4.0, depth))
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
-
-	# flat open sea beyond the heightfield
-	var far_mat: ShaderMaterial = mat.duplicate()
+	# flat open sea beyond the northern edge of the world
+	var deep := Image.create(1, 1, false, Image.FORMAT_RF)
+	deep.set_pixel(0, 0, Color(-9.0, 0.0, 0.0))
+	var far_mat: ShaderMaterial = _water_mat.duplicate()
 	far_mat.set_shader_parameter("wave_scale", 0.0)
+	far_mat.set_shader_parameter("height_tex", ImageTexture.create_from_image(deep))
 	var far_plane := PlaneMesh.new()
-	far_plane.size = Vector2(4000.0, 2000.0)
+	far_plane.size = Vector2(tiles_x * tile_size + 4000.0, 2000.0)
+	var mid_x := (min_x + max_x) * 0.5
 	var far := MeshInstance3D.new()
 	far.name = "OpenSea"
 	far.mesh = far_plane
 	far.material_override = far_mat
-	far.position = Vector3(0.0, 0.0, -size * 0.5 - 1000.0)
+	far.position = Vector3(mid_x, 0.0, min_z - 1000.0)
 	far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(far)
 	# opaque sea floor out there so the horizon never shows the void
@@ -271,7 +563,7 @@ func _build_water() -> void:
 	var fl := MeshInstance3D.new()
 	fl.mesh = far_plane
 	fl.material_override = floor_mat
-	fl.position = Vector3(0.0, float(heights[samples / 2]), -size * 0.5 - 1000.0)
+	fl.position = Vector3(mid_x, -6.0, min_z - 1000.0)
 	add_child(fl)
 
 
@@ -284,95 +576,54 @@ func _meshes_from(path: String) -> Dictionary:
 	return out
 
 
-func _prop_transform(p: Array) -> Transform3D:
-	var b := Basis(Vector3.UP, p[3]).scaled(Vector3.ONE * float(p[4]))
-	return Transform3D(b, Vector3(p[0], p[1], p[2]))
-
-
-func _add_multimesh(mesh: Mesh, transforms: Array[Transform3D], shadows := true) -> void:
-	if transforms.is_empty():
-		return
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = mesh
-	mm.instance_count = transforms.size()
-	for i in transforms.size():
-		mm.set_instance_transform(i, transforms[i])
-	var mmi := MultiMeshInstance3D.new()
-	mmi.multimesh = mm
-	mmi.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows
-			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
-	add_child(mmi)
-
-
-func _build_rocks() -> void:
-	var meshes := _meshes_from("res://assets/models/rocks.glb")
-	var body := StaticBody3D.new()
-	body.name = "Rocks"
-	add_child(body)
-	var shapes := {}
+func _setup_props() -> void:
+	var rocks := _meshes_from("res://assets/models/rocks.glb")
 	for v in 4:
-		var mesh: Mesh = meshes["rock_%d" % v]
-		shapes[v] = mesh.create_convex_shape(true, true)
-		var list: Array[Transform3D] = []
-		for p in _data["rocks"]:
-			if int(p[5]) == v:
-				var t := _prop_transform(p)
-				list.append(t)
-				var cs := CollisionShape3D.new()
-				cs.shape = shapes[v]
-				cs.transform = t
-				body.add_child(cs)
-		_add_multimesh(mesh, list)
-		var small: Array[Transform3D] = []
-		for p in _data["pebbles"]:
-			if int(p[5]) == v:
-				small.append(_prop_transform(p))
-		_add_multimesh(mesh, small)
-
-
-func _build_shrubs() -> void:
-	var meshes := _meshes_from("res://assets/models/shrubs.glb")
+		var mesh: Mesh = rocks["rock_%d" % v]
+		_rock_meshes.append(mesh)
+		_rock_shapes.append(mesh.create_convex_shape(true, true))
+	var shrubs := _meshes_from("res://assets/models/shrubs.glb")
 	for v in 3:
-		var list: Array[Transform3D] = []
-		for p in _data["shrubs"]:
-			if int(p[5]) == v:
-				list.append(_prop_transform(p))
-		_add_multimesh(meshes["shrub_%d" % v], list)
+		_shrub_meshes.append(shrubs["shrub_%d" % v])
 
-
-func _build_poles() -> void:
-	var mesh: Mesh = _meshes_from("res://assets/models/power_pole.glb")["power_pole"]
-	var body := StaticBody3D.new()
-	body.name = "Poles"
-	add_child(body)
-	var shape := CylinderShape3D.new()
-	shape.radius = 0.22
-	shape.height = 9.0
-	var list: Array[Transform3D] = []
+	_pole_mesh = _meshes_from("res://assets/models/power_pole.glb")["power_pole"]
+	_pole_shape = CylinderShape3D.new()
+	_pole_shape.radius = 0.22
+	_pole_shape.height = 9.0
+	_wire_mat = StandardMaterial3D.new()
+	_wire_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_wire_mat.albedo_color = Color(0.12, 0.10, 0.09)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5
 	for p in _data["poles"]:
 		var basis := Basis(Vector3.UP, p[3])
 		basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-0.05, 0.05)) * Basis(Vector3.BACK, rng.randf_range(-0.05, 0.05))
-		var t := Transform3D(basis, Vector3(p[0], p[1], p[2]))
-		list.append(t)
-		var cs := CollisionShape3D.new()
-		cs.shape = shape
-		cs.transform = t * Transform3D(Basis(), Vector3(0, 4.3, 0))
-		body.add_child(cs)
-	_add_multimesh(mesh, list)
+		_pole_xf.append(Transform3D(basis, Vector3(p[0], p[1], p[2])))
+		_feature(_pole_xf[-1].origin, "poles", _pole_xf.size() - 1)
 
-	# sagging wires between neighbouring poles
+
+## Poles standing in one tile, each with the sagging wires to the next pole of the line.
+func _spawn_poles(root: Node3D, indices: Array) -> void:
+	var body := StaticBody3D.new()
+	root.add_child(body)
 	var verts := PackedVector3Array()
 	var attach: Array[Vector3] = [Vector3(-1.1, 8.25, -0.08), Vector3(1.1, 8.25, -0.08),
 			Vector3(-0.65, 7.45, -0.08), Vector3(0.65, 7.45, -0.08)]
-	for i in list.size() - 1:
-		if list[i].origin.distance_to(list[i + 1].origin) > 60.0:
+	for i: int in indices:
+		var t := _pole_xf[i]
+		var mi := MeshInstance3D.new()
+		mi.mesh = _pole_mesh
+		mi.transform = t
+		root.add_child(mi)
+		var cs := CollisionShape3D.new()
+		cs.shape = _pole_shape
+		cs.transform = t * Transform3D(Basis(), Vector3(0, 4.3, 0))
+		body.add_child(cs)
+		if i + 1 >= _pole_xf.size() or t.origin.distance_to(_pole_xf[i + 1].origin) > 60.0:
 			continue
 		for a in attach:
-			var p0 := list[i] * a
-			var p1 := list[i + 1] * a
+			var p0 := t * a
+			var p1 := _pole_xf[i + 1] * a
 			var prev := p0
 			for s in range(1, 13):
 				var k := s / 12.0
@@ -387,41 +638,38 @@ func _build_poles() -> void:
 		arrays[Mesh.ARRAY_VERTEX] = verts
 		var am := ArrayMesh.new()
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, arrays)
-		var wm := StandardMaterial3D.new()
-		wm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		wm.albedo_color = Color(0.12, 0.10, 0.09)
-		am.surface_set_material(0, wm)
-		var mi := MeshInstance3D.new()
-		mi.name = "Wires"
-		mi.mesh = am
-		add_child(mi)
+		am.surface_set_material(0, _wire_mat)
+		var wires := MeshInstance3D.new()
+		wires.mesh = am
+		root.add_child(wires)
 
 
-func _build_places() -> void:
-	var meshes := _meshes_from("res://assets/models/places.glb")
-	for p in _data.get("places", []):
+func _setup_places() -> void:
+	_place_meshes = _meshes_from("res://assets/models/places.glb")
+	for p in _data["places"]:
 		var pos := Vector3(p["x"], p["y"], p["z"])
-		var xf := Transform3D(Basis(Vector3.UP, p["yaw"]), pos)
-		var mesh: Mesh = meshes["place_" + String(p["id"])]
-		var mi := MeshInstance3D.new()
-		mi.name = "Place_" + String(p["id"])
-		mi.mesh = mesh
-		mi.transform = xf
-		add_child(mi)
-		var body := StaticBody3D.new()
-		var cs := CollisionShape3D.new()
-		cs.shape = mesh.create_trimesh_shape()
-		body.add_child(cs)
-		body.transform = xf
-		add_child(body)
-		places.append({"id": p["id"], "name": p["name"], "pos": pos, "yaw": float(p["yaw"])})
+		places.append({"id": p["id"], "model": "place_" + String(p["model"]), "name": p["name"],
+				"pos": pos, "yaw": float(p["yaw"])})
+		_feature(pos, "places", places.size() - 1)
 
 
-## Parking spot of a place, facing out of the bay.
-func place_transform(index: int, height := 0.8) -> Transform3D:
+func _spawn_place(root: Node3D, index: int) -> void:
 	var p: Dictionary = places[index]
-	var pos: Vector3 = p["pos"]
-	return Transform3D(Basis(Vector3.UP, p["yaw"]), pos + Vector3(0, height, 0))
+	var model: String = p["model"]
+	var mesh: Mesh = _place_meshes[model]
+	if not _place_shapes.has(model):
+		_place_shapes[model] = mesh.create_trimesh_shape()
+	var xf := Transform3D(Basis(Vector3.UP, p["yaw"]), p["pos"])
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.transform = xf
+	root.add_child(mi)
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	cs.shape = _place_shapes[model]
+	body.add_child(cs)
+	body.transform = xf
+	root.add_child(body)
 
 
 func _build_route_markers() -> void:
@@ -436,7 +684,7 @@ func _build_route_markers() -> void:
 		var p := t.origin + t.basis.x * side * (road_half_width + 1.0)
 		p.y = height_at(p.x, p.z)
 		posts.append(Transform3D(t.basis, p))
-	_add_multimesh(meshes["route_post"], posts)
+	_add_markers(meshes["route_post"], posts)
 
 	# flag gates at every checkpoint, banner at start/finish
 	var flags: Array[Transform3D] = []
@@ -453,7 +701,7 @@ func _build_route_markers() -> void:
 			var p: Vector3 = t.origin + t.basis.x * side * (road_half_width + 2.0)
 			p.y = height_at(p.x, p.z)
 			flags.append(Transform3D(t.basis.rotated(Vector3.UP, PI * 0.5), p))
-	_add_multimesh(meshes["gate_flag"], flags)
+	_add_markers(meshes["gate_flag"], flags)
 
 	# light beams marking the next checkpoint
 	var beam := CylinderMesh.new()
@@ -477,3 +725,15 @@ func _build_route_markers() -> void:
 		mi.visible = false
 		add_child(mi)
 		_beacons.append(mi)
+
+
+func _add_markers(mesh: Mesh, transforms: Array[Transform3D]) -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = transforms.size()
+	for i in transforms.size():
+		mm.set_instance_transform(i, transforms[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	add_child(mmi)

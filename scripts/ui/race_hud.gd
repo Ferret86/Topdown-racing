@@ -57,8 +57,16 @@ var _go_left := 0.0
 var _hint_left := 9.0
 var _speed_shown := 0.0
 var _rpm_shown := 0.0
+var map_tex: Texture2D      ## top-down picture of the whole world (delivery minimap)
+var world_min := Vector2.ZERO
+var world_size := Vector2.ONE
+const MAP_WINDOW := 1400.0  ## metres shown by the delivery minimap
+
 var _map_min := Vector2.ZERO
 var _map_span := 1.0
+var _view_min := Vector2.ZERO
+var _view_span := 1.0
+var _view_pad := 30.0
 
 
 func _ready() -> void:
@@ -74,9 +82,6 @@ func set_route(points: PackedVector2Array, place_list: Array = []) -> void:
 	for p in points:
 		lo = lo.min(p)
 		hi = hi.max(p)
-	for pl in places:
-		lo = lo.min(pl["pos"])
-		hi = hi.max(pl["pos"])
 	_map_min = lo
 	_map_span = maxf(hi.x - lo.x, hi.y - lo.y)
 	_map_min -= (Vector2(_map_span, _map_span) - (hi - lo)) * 0.5
@@ -292,9 +297,8 @@ func _draw_checkpoints() -> void:
 # --------------------------------------------------------------- minimap ---
 
 func _map_point(p: Vector2, r: Rect2) -> Vector2:
-	var pad := 30.0
-	var k := (r.size.x - pad * 2.0) / _map_span
-	return r.position + Vector2(pad, pad) + (p - _map_min) * k
+	var k := (r.size.x - _view_pad * 2.0) / _view_span
+	return r.position + Vector2(_view_pad, _view_pad) + (p - _view_min) * k
 
 
 func _draw_minimap() -> void:
@@ -311,13 +315,27 @@ func _draw_minimap() -> void:
 		var o := s * i / 4.0
 		draw_line(r.position + Vector2(o, 5), r.position + Vector2(o, s), Color(1, 1, 1, 0.04), 1.0)
 		draw_line(r.position + Vector2(0, o), r.position + Vector2(s, o), Color(1, 1, 1, 0.04), 1.0)
-	var pts := PackedVector2Array()
-	for p in route:
-		pts.append(_map_point(p, r))
-	pts.append(pts[0])
+	_view_min = _map_min
+	_view_span = _map_span
+	_view_pad = 30.0
 	if mode == "delivery":
-		draw_polyline(pts, Color(1, 1, 1, 0.16), 3.0, true)  # the race circuit, as a landmark
+		# a window of the world map that follows the car
+		_view_span = MAP_WINDOW
+		_view_pad = 0.0
+		_view_min = (car_pos - Vector2(MAP_WINDOW, MAP_WINDOW) * 0.5).clamp(
+				world_min, world_min + world_size - Vector2(MAP_WINDOW, MAP_WINDOW))
+		if map_tex != null:
+			var px := Vector2(map_tex.get_size()) / world_size
+			var inner := Rect2(r.position + Vector2(0, 5), r.size - Vector2(0, 5))
+			var src := Rect2((_view_min + Vector2(0, 5.0 / s * MAP_WINDOW) - world_min) * px,
+					Vector2(MAP_WINDOW, MAP_WINDOW * (1.0 - 5.0 / s)) * px)
+			draw_texture_rect_region(map_tex, inner, src, Color(0.62, 0.62, 0.66))
+			draw_rect(r, UI.LINE, false, 1.5)
 	else:
+		var pts := PackedVector2Array()
+		for p in route:
+			pts.append(_map_point(p, r))
+		pts.append(pts[0])
 		draw_polyline(pts, Color(0, 0, 0, 0.6), 9.0, true)
 		draw_polyline(pts, Color(0.86, 0.88, 0.92), 4.0, true)
 		# start / finish
@@ -328,6 +346,9 @@ func _draw_minimap() -> void:
 	if mode == "delivery":
 		for i in places.size():
 			var pp := _map_point(places[i]["pos"], r)
+			if i != target_place and not r.grow(-8.0).has_point(pp):
+				continue
+			pp = pp.clamp(r.position + Vector2(12, 17), r.end - Vector2(12, 12))  # target sticks to the edge
 			if i == target_place:
 				draw_circle(pp, 11.0 + pulse * 6.0, Color(UI.ACCENT_HOT, 0.25))
 				draw_circle(pp, 8.0, UI.ACCENT_HOT)

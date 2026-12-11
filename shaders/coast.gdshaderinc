@@ -2,13 +2,15 @@
 
 uniform sampler2D height_tex : filter_linear, repeat_disable;
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
-uniform float world_size = 1024.0;
-uniform float samples = 513.0;
+// the height texture covers one world tile plus one sample of margin on every side
+uniform vec2 tile_origin = vec2(0.0);
+uniform float tile_cell = 2.0;
+uniform float tile_samples = 131.0;
 
 const float MEAN_SEA_LEVEL = 0.08;
 
 vec2 huv(vec2 xz) {
-	return (xz / world_size + 0.5) * ((samples - 1.0) / samples) + 0.5 / samples;
+	return ((xz - tile_origin) / tile_cell + 1.5) / tile_samples;
 }
 
 float terrain_height(vec2 xz) {

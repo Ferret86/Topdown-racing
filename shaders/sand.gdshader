@@ -1,5 +1,5 @@
 shader_type spatial;
-// Dune terrain: a flat grid displaced by the world heightfield.
+// Dune terrain: one flat grid per world tile, displaced by that tile's heightfield.
 
 #include "res://shaders/coast.gdshaderinc"
 
@@ -18,15 +18,15 @@ float height_at(vec2 xz) {
 }
 
 void vertex() {
-	vec2 xz = VERTEX.xz;
-	float e = world_size / (samples - 1.0);
+	vec2 xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+	float e = tile_cell;
 	VERTEX.y = height_at(xz);
 	float hx = height_at(xz + vec2(e, 0.0)) - height_at(xz - vec2(e, 0.0));
 	float hz = height_at(xz + vec2(0.0, e)) - height_at(xz - vec2(0.0, e));
 	NORMAL = normalize(vec3(-hx, 2.0 * e, -hz));
 	TANGENT = normalize(vec3(2.0 * e, hx, 0.0));
 	BINORMAL = normalize(vec3(0.0, hz, 2.0 * e));
-	wpos = VERTEX;
+	wpos = vec3(xz.x, VERTEX.y, xz.y);
 }
 
 void fragment() {

@@ -57,7 +57,7 @@ func _ready() -> void:
 
 	world = WorldScript.new()
 	world.name = "World"
-	world.process_mode = Node.PROCESS_MODE_PAUSABLE
+	world.process_mode = Node.PROCESS_MODE_ALWAYS  # keeps streaming tiles in menus
 	add_child(world)
 
 	car = CarScript.new()
@@ -65,6 +65,7 @@ func _ready() -> void:
 	car.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(car)
 	car.stuck.connect(_respawn)
+	world.focus_node = car
 
 	tracks = TracksScript.new()
 	tracks.name = "TireTracks"
@@ -105,6 +106,9 @@ func _ready() -> void:
 	for p in world.places:
 		place_list.append({"pos": Vector2(p["pos"].x, p["pos"].z), "name": p["name"]})
 	hud.race.set_route(flat, place_list)
+	hud.race.map_tex = world.overview
+	hud.race.world_min = Vector2(world.min_x, world.min_z)
+	hud.race.world_size = Vector2(world.max_x - world.min_x, world.max_z - world.min_z)
 	hud.race.laps = LAPS
 	hud.race.checkpoint_count = world.checkpoints.size()
 
@@ -119,6 +123,8 @@ func _ready() -> void:
 			_autopilot = true
 			_shot_dir = arg.trim_prefix("--shots=")
 			_shots = [1.0, 10.0, 20.0, 30.0, 40.0, 50.0, 58.0]
+		elif arg.begins_with("--shot-times="):  # seconds at which --shots takes its pictures
+			_shots = Array(arg.trim_prefix("--shot-times=").split_floats(","))
 		elif arg.begins_with("--menu-shot="):
 			_shot_dir = arg.trim_prefix("--menu-shot=")
 			_shots = [1.5]
@@ -136,6 +142,7 @@ func _ready() -> void:
 			add_child(fixed)
 			fixed.look_at_from_position(Vector3(v[0], v[1], v[2]), Vector3(v[3], v[4], v[5]), Vector3.UP)
 			fixed.make_current()
+			world.extra_focus.append(Vector3(v[3], v[4], v[5]))
 	if _autopilot:
 		car.player_controlled = false
 		_start_countdown()
@@ -466,9 +473,9 @@ func _process(delta: float) -> void:
 	_clock += delta
 	if _clock >= _shots[0]:
 		var img := get_viewport().get_texture().get_image()
-		var path := "%s/shot_%02d.png" % [_shot_dir, 8 - _shots.size()]
+		var path := "%s/shot_%02d.png" % [_shot_dir, int(_shots[0])]
 		img.save_png(path)
-		print("shot ", path, " t=%.1f lap=%d cp=%d speed=%.0f pos=%s" % [
+		print("shot ", path, " tiles=%d t=%.1f lap=%d cp=%d speed=%.0f pos=%s" % [world.loaded_tile_count(), 
 				race_time, lap, next_checkpoint, car.speed_kmh(), car.global_position])
 		_shots.pop_front()
 		if _shots.is_empty():

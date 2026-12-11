@@ -10,6 +10,19 @@ and **Blender**. Sand dunes, a turquoise coast, dust plumes and tyre ruts that s
 1. Install [Godot 4.5](https://godotengine.org/download) (standard build, no .NET needed).
 2. Open `project.godot` in the editor (first start imports the models) and press **F5**.
 
+## Game modes
+
+**Deliveries** – pick up a contract at one of the five places on the map, haul it to its
+destination and park in the marked zone. Crates are real physics bodies on the load bed:
+they stay put if you drive cleanly and fly off in jumps, crashes and hard cornering
+(stacked loads of five or six crates pay more and are easier to lose). The payout depends
+on the time against par and on how much cargo arrives.
+
+![Delivery mode](docs/screenshot_delivery.png)
+
+**Time trial** – three laps of the Desert Coast route against your own records. No loose
+cargo here.
+
 ## Controls
 
 | Action            | Keyboard            | Gamepad        |
@@ -61,6 +74,7 @@ overwrites both.
 ```sh
 godot -- --autopilot            # the car drives itself around the route
 godot -- --shots=/some/dir      # autopilot + timed screenshots, then quit
+godot -- --delivery-test[=speed] # autopilot hauls contracts (m/s, default 17), logs results
 godot -- --view=x,y,z,tx,ty,tz  # fixed camera at x,y,z looking at tx,ty,tz
 godot -- --ui=finish            # preview a UI screen: pause | finish | controls
 ```

@@ -1,7 +1,7 @@
 extends Node3D
 ## Game flow: menu -> countdown -> time-trial race -> results.
 
-enum State { MENU, COUNTDOWN, RACING, FINISHED }
+enum State { MENU, COUNTDOWN, RACING, FINISHED, DELIVERY }
 
 const LAPS := 3
 const CHECKPOINT_RADIUS := 17.0
@@ -14,6 +14,8 @@ const CarScript := preload("res://scripts/car.gd")
 const TracksScript := preload("res://scripts/tire_tracks.gd")
 const CameraScript := preload("res://scripts/follow_camera.gd")
 const HudScript := preload("res://scripts/hud.gd")
+const DeliveryScript := preload("res://scripts/delivery.gd")
+const UI := preload("res://scripts/ui/ui_style.gd")
 
 var state := State.MENU
 var world: Node3D
@@ -21,6 +23,7 @@ var car: RigidBody3D
 var tracks: Node3D
 var cam: Camera3D
 var hud: CanvasLayer
+var delivery: Node
 
 var lap := 1
 var next_checkpoint := 1
@@ -42,6 +45,8 @@ var _route_hint := -1
 var _shots: Array = []
 var _shot_dir := ""
 var _clock := 0.0
+var _career_money := 0
+var _career_deliveries := 0
 var _preview := false  # --ui screen preview: never touches the saved records
 
 
@@ -76,6 +81,18 @@ func _ready() -> void:
 	hud = HudScript.new()
 	hud.name = "HUD"
 	add_child(hud)
+	delivery = DeliveryScript.new()
+	delivery.name = "Delivery"
+	delivery.process_mode = Node.PROCESS_MODE_PAUSABLE
+	delivery.world = world
+	delivery.car = car
+	add_child(delivery)
+	delivery.money = _career_money
+	delivery.deliveries = _career_deliveries
+	delivery.announced.connect(func(title: String, sub: String, color: Color): hud.race.announce(title, sub, color, 2.6))
+	delivery.crate_lost.connect(func(left: int, total: int): hud.race.show_notice("CRATE LOST   %d / %d LEFT" % [left, total], UI.BAD))
+	delivery.career_changed.connect(_save_records)
+	hud.delivery_requested.connect(_start_delivery)
 	hud.start_requested.connect(_start_countdown)
 	hud.restart_requested.connect(_start_countdown)
 	hud.resume_requested.connect(_set_paused.bind(false))
@@ -84,7 +101,10 @@ func _ready() -> void:
 	var flat := PackedVector2Array()
 	for i in range(0, world.route.size(), 3):
 		flat.append(Vector2(world.route[i].x, world.route[i].z))
-	hud.race.set_route(flat)
+	var place_list := []
+	for p in world.places:
+		place_list.append({"pos": Vector2(p["pos"].x, p["pos"].z), "name": p["name"]})
+	hud.race.set_route(flat, place_list)
 	hud.race.laps = LAPS
 	hud.race.checkpoint_count = world.checkpoints.size()
 
@@ -102,6 +122,10 @@ func _ready() -> void:
 		elif arg.begins_with("--menu-shot="):
 			_shot_dir = arg.trim_prefix("--menu-shot=")
 			_shots = [1.5]
+		elif arg.begins_with("--delivery-test"):  # autopilot hauls contracts; optional =<speed m/s>
+			ui_test = "delivery"
+			if "=" in arg:
+				delivery.autopilot_speed = float(arg.get_slice("=", 1))
 		elif arg.begins_with("--ui="):  # preview a screen: pause | finish | controls
 			ui_test = arg.trim_prefix("--ui=")
 		elif arg.begins_with("--view="):  # x,y,z,target_x,target_y,target_z : fixed camera
@@ -117,6 +141,11 @@ func _ready() -> void:
 		_start_countdown()
 		countdown = 0.6
 	match ui_test:
+		"delivery":
+			car.player_controlled = false
+			delivery.autopilot = true
+			_preview = true
+			_start_delivery()
 		"pause":
 			_start_countdown()
 			_set_paused(true)
@@ -177,11 +206,18 @@ func _load_records() -> void:
 	if cfg.load(RECORDS_PATH) == OK:
 		best_lap_record = cfg.get_value(TRACK_ID, "best_lap", 0.0)
 		best_splits = cfg.get_value(TRACK_ID, "best_splits", [])
+		_career_money = cfg.get_value("career", "money", 0)
+		_career_deliveries = cfg.get_value("career", "deliveries", 0)
 
 
 func _save_records() -> void:
+	if _preview:
+		return
 	var cfg := ConfigFile.new()
 	cfg.load(RECORDS_PATH)
+	if delivery != null:
+		cfg.set_value("career", "money", delivery.money)
+		cfg.set_value("career", "deliveries", delivery.deliveries)
 	cfg.set_value(TRACK_ID, "best_lap", best_lap_record)
 	cfg.set_value(TRACK_ID, "best_splits", best_splits)
 	cfg.save(RECORDS_PATH)
@@ -198,16 +234,37 @@ func _enter_menu() -> void:
 	state = State.MENU
 	get_tree().paused = false
 	car.controls_locked = true
+	delivery.end()
+	car.set_bed_gear(true)
+	hud.race.mode = "race"
 	_place_on_grid()
 	hud.show_main_menu({
-		"title": "TOPDOWN", "title_accent": "RACING", "tagline": "ARCADE RALLY TIME TRIAL",
+		"title": "TOPDOWN", "title_accent": "RACING", "tagline": "DELIVERIES & RALLY RACING",
+		"money": delivery.money, "deliveries": delivery.deliveries,
 		"track": TRACK_NAME, "length_km": world.route.size() * 2.0 / 1000.0, "laps": LAPS,
 		"best_lap": best_lap_record, "version": "PROTOTYPE BUILD 0.1",
 	})
 
 
+func _start_delivery() -> void:
+	state = State.DELIVERY
+	get_tree().paused = false
+	tracks.clear()
+	world.hide_checkpoint_beacons()
+	car.set_bed_gear(false)
+	car.controls_locked = false
+	hud.race.mode = "delivery"
+	hud.race.set_countdown(-1)
+	hud.show_race()
+	delivery.begin(0)
+	cam.snap()
+
+
 func _start_countdown() -> void:
 	state = State.COUNTDOWN
+	delivery.end()
+	car.set_bed_gear(true)
+	hud.race.mode = "race"
 	get_tree().paused = false
 	tracks.clear()
 	_place_on_grid()
@@ -231,7 +288,7 @@ func _start_countdown() -> void:
 
 func _set_paused(paused: bool) -> void:
 	get_tree().paused = paused
-	hud.show_pause(paused)
+	hud.show_pause(paused, state == State.DELIVERY)
 
 
 func _finish() -> void:
@@ -249,6 +306,10 @@ func _finish() -> void:
 
 
 func _respawn() -> void:
+	if state == State.DELIVERY:
+		delivery.recover()
+		cam.snap()
+		return
 	if state != State.RACING:
 		return
 	car.teleport(world.route_transform(world.checkpoints[last_checkpoint], 0.0))
@@ -261,7 +322,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause") or event.is_action_pressed("ui_cancel"):
 		if hud.handle_back():
 			pass
-		elif state in [State.RACING, State.COUNTDOWN]:
+		elif state in [State.RACING, State.COUNTDOWN, State.DELIVERY]:
 			_set_paused(not get_tree().paused)
 		get_viewport().set_input_as_handled()
 	elif get_tree().paused:
@@ -293,6 +354,10 @@ func _physics_process(delta: float) -> void:
 				_respawn()
 			if _autopilot:
 				_drive_autopilot()
+		State.DELIVERY:
+			if world.is_out_of_bounds(car.global_position):
+				delivery.return_to_last_place()
+				cam.snap()
 	_update_hud()
 
 
@@ -315,6 +380,22 @@ func _update_hud() -> void:
 	r.car_heading = atan2(f.x, -f.z)
 	var cp: Vector3 = world.route[world.checkpoints[next_checkpoint]]
 	r.next_checkpoint_pos = Vector2(cp.x, cp.z)
+	if state == State.DELIVERY:
+		var target: Vector3 = delivery.target_pos()
+		var to := target - car.global_position
+		r.d_state = delivery.state
+		r.d_cargo = delivery.cargo["name"]
+		r.d_target = world.places[delivery.target_index()]["name"]
+		r.d_time = delivery.timer
+		r.d_par = delivery.par
+		r.d_pay = delivery.base_pay
+		r.d_total = delivery.crates_total
+		r.d_intact = delivery.crates_intact
+		r.d_money = delivery.money
+		r.d_in_zone = delivery.in_zone()
+		r.nav_distance = Vector2(to.x, to.z).length()
+		r.nav_angle = atan2(to.x, -to.z) + cam.yaw()
+		r.target_place = delivery.target_index()
 
 
 func _best_shown() -> float:

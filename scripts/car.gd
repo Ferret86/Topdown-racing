@@ -68,17 +68,26 @@ func _ready() -> void:
 	physics_material_override = pm
 
 	var box := BoxShape3D.new()
-	box.size = Vector3(1.72, 0.72, 4.1)
+	box.size = Vector3(1.72, 0.68, 4.1)
 	var cs := CollisionShape3D.new()
 	cs.shape = box
-	cs.position = Vector3(0.0, 0.18, 0.0)
+	cs.position = Vector3(0.0, 0.17, 0.0)  # top = load bed floor
 	add_child(cs)
 	var cabin := BoxShape3D.new()
-	cabin.size = Vector3(1.4, 0.5, 2.2)
+	cabin.size = Vector3(1.5, 0.52, 1.45)
 	var cs2 := CollisionShape3D.new()
 	cs2.shape = cabin
-	cs2.position = Vector3(0.0, 0.72, 0.6)
+	cs2.position = Vector3(0.0, 0.77, -0.10)
 	add_child(cs2)
+	# load bed walls: keep cargo aboard unless the driving gets rough
+	for wall in [[Vector3(0.09, 0.25, 1.38), Vector3(-0.72, 0.635, 1.31)], [Vector3(0.09, 0.25, 1.38), Vector3(0.72, 0.635, 1.31)],
+			[Vector3(1.52, 0.25, 0.08), Vector3(0.0, 0.635, 2.0)]]:
+		var ws := BoxShape3D.new()
+		ws.size = wall[0]
+		var wc := CollisionShape3D.new()
+		wc.shape = ws
+		wc.position = wall[1]
+		add_child(wc)
 
 	_model = (load("res://assets/models/car.glb") as PackedScene).instantiate()
 	_model.position = Vector3(0.0, -MODEL_DROP, 0.0)
@@ -101,6 +110,13 @@ func _ready() -> void:
 		wheels.append(w)
 		_dust.append(_make_particles(Color(0.93, 0.83, 0.64, 0.50), 2.0, 90))
 		_splash.append(_make_particles(Color(0.95, 1.0, 1.0, 0.7), 0.7, 50))
+
+
+## The rally kit (spare wheel, cans) rides in the bed; hide it to make room for cargo.
+func set_bed_gear(shown: bool) -> void:
+	var gear: Node3D = _model.find_child("car_bed_gear", true, false)
+	if gear != null:
+		gear.visible = shown
 
 
 func teleport(t: Transform3D) -> void:

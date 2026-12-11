@@ -27,6 +27,23 @@ var car_heading := 0.0     ## radians, 0 = north (-z), clockwise
 var next_checkpoint_pos := Vector2.ZERO
 var countdown := -1        ## 3,2,1 = red lights, 0 = green, -1 = hidden
 
+# --- delivery mode
+var mode := "race"         ## race | delivery
+var d_state := "pickup"    ## pickup | haul | wait
+var d_cargo := ""
+var d_target := ""
+var d_time := 0.0
+var d_par := 0.0
+var d_pay := 0
+var d_total := 0
+var d_intact := 0
+var d_money := 0
+var d_in_zone := false
+var nav_angle := 0.0       ## screen-space bearing to the target, 0 = up
+var nav_distance := 0.0
+var places: Array = []     ## [{pos: Vector2, name: String}]
+var target_place := -1
+
 var _t := 0.0
 var _note := ""
 var _note_sub := ""
@@ -49,13 +66,17 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
-func set_route(points: PackedVector2Array) -> void:
+func set_route(points: PackedVector2Array, place_list: Array = []) -> void:
 	route = points
+	places = place_list
 	var lo := Vector2(INF, INF)
 	var hi := Vector2(-INF, -INF)
 	for p in points:
 		lo = lo.min(p)
 		hi = hi.max(p)
+	for pl in places:
+		lo = lo.min(pl["pos"])
+		hi = hi.max(pl["pos"])
 	_map_min = lo
 	_map_span = maxf(hi.x - lo.x, hi.y - lo.y)
 	_map_min -= (Vector2(_map_span, _map_span) - (hi - lo)) * 0.5
@@ -106,8 +127,12 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
-	_draw_lap_panel()
-	_draw_checkpoints()
+	if mode == "delivery":
+		_draw_contract_panel()
+		_draw_nav()
+	else:
+		_draw_lap_panel()
+		_draw_checkpoints()
 	_draw_minimap()
 	_draw_gauge()
 	_draw_lights()
@@ -153,6 +178,86 @@ func _draw_lap_panel() -> void:
 
 	UI.text(self, UI.FONT_HEAD, Vector2(MARGIN - 6, r2.end.y + 34), "RACE", 20, UI.MUTED)
 	UI.text(self, UI.FONT_HEAD, Vector2(MARGIN + 40, r2.end.y + 35), UI.format_time(total_time) if total_time > 0.0 else "0:00.000", 24, Color(1, 1, 1, 0.85))
+
+
+# -------------------------------------------------------------- delivery ---
+
+func _draw_contract_panel() -> void:
+	var r := Rect2(MARGIN, 34, 430, 150)
+	UI.panel(self, r)
+	var hauling := d_state == "haul"
+	UI.text(self, UI.FONT_HEAD, Vector2(r.position.x + 52, r.position.y + 36), "CONTRACT" if d_state != "wait" else "NEXT CONTRACT", 22, UI.MUTED)
+	UI.text(self, UI.FONT_HEAD, Vector2(r.end.x - 150, r.position.y + 36), "PAYS  $%d" % d_pay if d_state != "wait" else "", 22, UI.ACCENT_HOT,
+			HORIZONTAL_ALIGNMENT_RIGHT, 140)
+	UI.text(self, UI.FONT_DISPLAY, Vector2(r.position.x + 44, r.position.y + 76), d_cargo if d_state != "wait" else "...", 40)
+	draw_line(Vector2(r.position.x + 22, r.position.y + 88), Vector2(r.end.x - 8, r.position.y + 88), UI.LINE, 1.5)
+	if hauling:
+		var late := d_time > d_par
+		UI.text(self, UI.FONT_DISPLAY, Vector2(r.position.x + 18, r.position.y + 138), UI.format_time(d_time) if d_time > 0.0 else "0:00.000", 52,
+				UI.BAD if late else UI.TEXT)
+		var chip := Rect2(r.end.x - 150, r.position.y + 100, 140, 36)
+		var cc := UI.BAD if late else UI.GOOD
+		draw_colored_polygon(UI.skew(chip), Color(cc.r, cc.g, cc.b, 0.20))
+		draw_colored_polygon(UI.skew(Rect2(chip.position, Vector2(5, chip.size.y))), cc)
+		UI.text(self, UI.FONT_HEAD, Vector2(chip.position.x + 8, chip.position.y + 27), "PAR " + UI.format_time(d_par).substr(0, 4), 24, cc,
+				HORIZONTAL_ALIGNMENT_CENTER, chip.size.x)
+	else:
+		UI.text(self, UI.FONT_HEAD, Vector2(r.position.x + 22, r.position.y + 128), "PICK UP AT  " + d_target if d_state == "pickup" else "", 30, UI.ACCENT_HOT)
+
+	var r2 := Rect2(MARGIN - 12, r.end.y + 10, 430, 58)
+	UI.panel(self, r2, UI.BG, UI.ACCENT, 0.0)
+	UI.text(self, UI.FONT_HEAD, Vector2(r2.position.x + 30, r2.position.y + 38), "CARGO", 22, UI.MUTED)
+	for i in d_total:
+		var box := Rect2(r2.position.x + 100 + i * 34.0, r2.position.y + 16, 26, 26)
+		if not hauling:
+			draw_rect(box, Color(1, 1, 1, 0.14))
+		elif i < d_intact:
+			draw_rect(box, UI.ACCENT_HOT)
+			draw_rect(box, Color(0, 0, 0, 0.35), false, 3.0)
+		else:
+			draw_rect(box, Color(UI.BAD, 0.25))
+			draw_line(box.position + Vector2(4, 4), box.end - Vector2(4, 4), UI.BAD, 3.0, true)
+			draw_line(Vector2(box.end.x - 4, box.position.y + 4), Vector2(box.position.x + 4, box.end.y - 4), UI.BAD, 3.0, true)
+	UI.text(self, UI.FONT_HEAD, Vector2(r2.end.x - 190, r2.position.y + 40), "$ %d" % d_money, 30, UI.GOOD, HORIZONTAL_ALIGNMENT_RIGHT, 170)
+
+
+func _draw_nav() -> void:
+	if d_state == "wait":
+		return
+	var w := 560.0
+	var r := Rect2((size.x - w) * 0.5 - 8, 30, w, 70)
+	UI.panel(self, r, UI.BG, UI.ACCENT, 0.0)
+	# bearing arrow
+	var c := Vector2(r.position.x + 62, r.position.y + 35)
+	draw_circle(c, 27.0, Color(1, 1, 1, 0.08))
+	draw_arc(c, 27.0, 0, TAU, 40, Color(1, 1, 1, 0.25), 1.5, true)
+	if d_in_zone:
+		draw_rect(Rect2(c - Vector2(10, 10), Vector2(20, 20)), UI.ACCENT_HOT)
+	else:
+		draw_set_transform(c, nav_angle, Vector2.ONE)
+		draw_colored_polygon(PackedVector2Array([Vector2(0, -23), Vector2(15, 14), Vector2(0, 5), Vector2(-15, 14)]), UI.ACCENT_HOT)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	UI.text(self, UI.FONT_HEAD, Vector2(r.position.x + 104, r.position.y + 30), "PICK UP AT" if d_state == "pickup" else "DELIVER TO", 20, UI.MUTED)
+	UI.text(self, UI.FONT_DISPLAY, Vector2(r.position.x + 100, r.position.y + 61), d_target, 34)
+	if d_in_zone:
+		var a := 0.6 + 0.4 * sin(_t * 8.0)
+		UI.text(self, UI.FONT_DISPLAY, Vector2(r.end.x - 250, r.position.y + 50), "STOP TO LOAD" if d_state == "pickup" else "STOP TO UNLOAD", 30,
+				Color(UI.ACCENT_HOT, a), HORIZONTAL_ALIGNMENT_RIGHT, 240)
+	else:
+		UI.text(self, UI.FONT_DISPLAY, Vector2(r.end.x - 190, r.position.y + 54), "%d M" % int(nav_distance), 40, UI.TEXT, HORIZONTAL_ALIGNMENT_RIGHT, 180)
+	if _split_left > 0.0:
+		var a2 := clampf(_split_left / 0.35, 0.0, 1.0)
+		var sr := Rect2((size.x - 380.0) * 0.5 - 6, 112, 380, 50)
+		draw_colored_polygon(UI.skew(sr), Color(UI.BG.r, UI.BG.g, UI.BG.b, 0.9 * a2))
+		draw_colored_polygon(UI.skew(Rect2(sr.position, Vector2(7, sr.size.y))), Color(_split_color, a2))
+		UI.text(self, UI.FONT_HEAD, Vector2(sr.position.x + 6, sr.position.y + 37), _split_text, 30, Color(_split_color, a2), HORIZONTAL_ALIGNMENT_CENTER, 380)
+
+
+## Small banner under the top bar (used for "crate lost").
+func show_notice(text_line: String, color: Color) -> void:
+	_split_text = text_line
+	_split_color = color
+	_split_left = 2.6
 
 
 # ----------------------------------------------------------- checkpoints ---
@@ -210,17 +315,30 @@ func _draw_minimap() -> void:
 	for p in route:
 		pts.append(_map_point(p, r))
 	pts.append(pts[0])
-	draw_polyline(pts, Color(0, 0, 0, 0.6), 9.0, true)
-	draw_polyline(pts, Color(0.86, 0.88, 0.92), 4.0, true)
-	# start / finish
-	var sdir := (pts[1] - pts[0]).normalized().orthogonal()
-	draw_line(pts[0] - sdir * 10.0, pts[0] + sdir * 10.0, UI.TEXT, 4.0, true)
-	draw_line(pts[0] - sdir * 10.0 + sdir.orthogonal() * 3.0, pts[0] + sdir * 10.0 + sdir.orthogonal() * 3.0, Color(0, 0, 0, 0.8), 2.0, true)
-	# next checkpoint
-	var cp := _map_point(next_checkpoint_pos, r)
+	if mode == "delivery":
+		draw_polyline(pts, Color(1, 1, 1, 0.16), 3.0, true)  # the race circuit, as a landmark
+	else:
+		draw_polyline(pts, Color(0, 0, 0, 0.6), 9.0, true)
+		draw_polyline(pts, Color(0.86, 0.88, 0.92), 4.0, true)
+		# start / finish
+		var sdir := (pts[1] - pts[0]).normalized().orthogonal()
+		draw_line(pts[0] - sdir * 10.0, pts[0] + sdir * 10.0, UI.TEXT, 4.0, true)
+		draw_line(pts[0] - sdir * 10.0 + sdir.orthogonal() * 3.0, pts[0] + sdir * 10.0 + sdir.orthogonal() * 3.0, Color(0, 0, 0, 0.8), 2.0, true)
 	var pulse := 0.5 + 0.5 * sin(_t * 6.0)
-	draw_circle(cp, 9.0 + pulse * 5.0, Color(UI.ACCENT_HOT, 0.25))
-	draw_circle(cp, 6.0, UI.ACCENT_HOT)
+	if mode == "delivery":
+		for i in places.size():
+			var pp := _map_point(places[i]["pos"], r)
+			if i == target_place:
+				draw_circle(pp, 11.0 + pulse * 6.0, Color(UI.ACCENT_HOT, 0.25))
+				draw_circle(pp, 8.0, UI.ACCENT_HOT)
+			else:
+				draw_rect(Rect2(pp - Vector2(5, 5), Vector2(10, 10)), Color(0, 0, 0, 0.7))
+				draw_rect(Rect2(pp - Vector2(3.5, 3.5), Vector2(7, 7)), UI.TEXT)
+	else:
+		# next checkpoint
+		var cp := _map_point(next_checkpoint_pos, r)
+		draw_circle(cp, 9.0 + pulse * 5.0, Color(UI.ACCENT_HOT, 0.25))
+		draw_circle(cp, 6.0, UI.ACCENT_HOT)
 	# car
 	var c := _map_point(car_pos, r)
 	c = c.clamp(r.position + Vector2(10, 14), r.end - Vector2(10, 10))
@@ -228,7 +346,10 @@ func _draw_minimap() -> void:
 	draw_colored_polygon(PackedVector2Array([Vector2(0, -15), Vector2(10, 11), Vector2(0, 5), Vector2(-10, 11)]), Color(0, 0, 0, 0.7))
 	draw_colored_polygon(PackedVector2Array([Vector2(0, -12), Vector2(7.5, 8), Vector2(0, 3.5), Vector2(-7.5, 8)]), UI.ACCENT)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	UI.text(self, UI.FONT_HEAD, Vector2(r.position.x + 12, r.end.y - 12), "CHECKPOINT %d / %d" % [checkpoint, checkpoint_count], 20, UI.MUTED)
+	var caption := "CHECKPOINT %d / %d" % [checkpoint, checkpoint_count]
+	if mode == "delivery":
+		caption = d_target
+	UI.text(self, UI.FONT_HEAD, Vector2(r.position.x + 12, r.end.y - 12), caption, 20, UI.MUTED)
 
 
 # ----------------------------------------------------------------- gauge ---

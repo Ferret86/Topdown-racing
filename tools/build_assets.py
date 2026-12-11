@@ -494,28 +494,31 @@ def build_car():
     _tube(b, (-0.36, 2.24, 0.98), (0.36, 2.24, 0.98), 0.03, steel, 8)
     b.box((1.05, 0.62, 0.035), (0, 1.86, 0.33), steel, Matrix.Rotation(0.16, 4, "X"))
 
-    # load bed: floor, rails, tailgate, spares, jerry cans, roll bar
+    # load bed: floor, walls, tailgate, roll bar
     b.box((1.36, 1.30, 0.02), (0, -1.32, 1.0), dark)
     for sx in (-1, 1):
-        b.box((0.09, 1.38, 0.12), (sx * 0.72, -1.31, 1.05), paint)
-        b.box((0.10, 1.38, 0.02), (sx * 0.72, -1.31, 1.115), dark)
-    b.box((1.52, 0.07, 0.12), (0, -2.0, 1.04), paint)
-    b.box((1.52, 0.08, 0.02), (0, -2.0, 1.105), dark)
-    b.box((1.36, 0.06, 0.12), (0, -0.66, 1.05), dark)
-    _build_wheel(b, 1, tire, rim, dark, steel, centre=(-0.26, -1.52, 1.16), axis_up=True)
-    for i, sx in enumerate((0.30, 0.52)):
-        b.box((0.17, 0.36, 0.44), (sx, -1.72, 1.23), accent if i == 0 else mat("car_can", (0.30, 0.34, 0.20), rough=0.7))
-        b.box((0.05, 0.05, 0.05), (sx, -1.60, 1.47), dark)
-        b.box((0.03, 0.18, 0.03), (sx, -1.74, 1.47), dark)
-    b.box((0.50, 0.42, 0.26), (0.40, -1.10, 1.14), steel)        # tool box
-    b.box((0.52, 0.44, 0.02), (0.40, -1.10, 1.275), dark)
-    _tube(b, (-0.2, -0.92, 1.03), (-0.2, -1.05, 1.03), 0.012, accent, 5)  # ratchet strap
+        b.box((0.09, 1.38, 0.25), (sx * 0.72, -1.31, 1.11), paint)
+        b.box((0.10, 1.38, 0.02), (sx * 0.72, -1.31, 1.24), dark)
+    b.box((1.52, 0.07, 0.25), (0, -2.0, 1.11), paint)
+    b.box((1.52, 0.08, 0.02), (0, -2.0, 1.24), dark)
+    b.box((1.36, 0.06, 0.25), (0, -0.66, 1.11), dark)
     for sx in (-0.70, 0.70):
         _tube(b, (sx, -0.74, 1.0), (sx * 0.93, -0.74, 1.56), 0.035, steel, 8)
-        _tube(b, (sx * 0.93, -0.74, 1.56), (sx, -1.50, 1.08), 0.03, steel, 8)
+        _tube(b, (sx * 0.93, -0.74, 1.56), (sx * 0.97, -1.30, 1.25), 0.03, steel, 8)
     _tube(b, (-0.66, -0.74, 1.56), (0.66, -0.74, 1.56), 0.035, steel, 8)
     for sx in (-0.42, -0.14, 0.14, 0.42):
         b.cylinder(0.095, 0.08, (sx, -0.72, 1.67), dark, axis="Y", segments=10, cap_mat=lamp)
+
+    # rally kit carried in the bed; a separate object so the game can hide it when hauling cargo
+    gear = Builder("car_bed_gear")
+    _build_wheel(gear, 1, tire, rim, dark, steel, centre=(-0.26, -1.52, 1.16), axis_up=True)
+    for i, sx in enumerate((0.30, 0.52)):
+        gear.box((0.17, 0.36, 0.44), (sx, -1.72, 1.23), accent if i == 0 else mat("car_can", (0.30, 0.34, 0.20), rough=0.7))
+        gear.box((0.05, 0.05, 0.05), (sx, -1.60, 1.47), dark)
+        gear.box((0.03, 0.18, 0.03), (sx, -1.74, 1.47), dark)
+    gear.box((0.50, 0.42, 0.26), (0.40, -1.10, 1.14), steel)        # tool box
+    gear.box((0.52, 0.44, 0.02), (0.40, -1.10, 1.275), dark)
+    gear.finish()
 
     # tail: lights, bumper, plate, exhaust, hitch
     for sx in (-0.70, 0.70):
@@ -667,9 +670,283 @@ def build_markers():
     export("markers")
 
 
+# ---------------------------------------------------------------- places ---
+def _shed(b, size, loc, wall, roof, trim, door=None):
+    """Simple pitched-roof building. size = (width x, depth y, wall height)."""
+    w, d, h = size
+    x, y, z = loc
+    b.box((w, d, h), (x, y, z + h / 2), wall)
+    rise = w * 0.22
+    for sy in (-1, 1):
+        b.face([Vector((x - w / 2, y + sy * d / 2, z + h)), Vector((x + w / 2, y + sy * d / 2, z + h)),
+                Vector((x, y + sy * d / 2, z + h + rise))], wall, normal=(0, sy, 0))
+    over = 0.35
+    for sx in (-1, 1):
+        b.loft([[Vector((x, y - d / 2 - over, z + h + rise + 0.06)), Vector((x + sx * (w / 2 + over), y - d / 2 - over, z + h - 0.10)),
+                 Vector((x + sx * (w / 2 + over), y - d / 2 - over, z + h - 0.02)), Vector((x, y - d / 2 - over, z + h + rise + 0.16))],
+                [Vector((x, y + d / 2 + over, z + h + rise + 0.06)), Vector((x + sx * (w / 2 + over), y + d / 2 + over, z + h - 0.10)),
+                 Vector((x + sx * (w / 2 + over), y + d / 2 + over, z + h - 0.02)), Vector((x, y + d / 2 + over, z + h + rise + 0.16))]], roof)
+    # corrugation ribs
+    n = int(w / 0.8)
+    for i in range(n + 1):
+        px = x - w / 2 + i * w / n
+        for sy in (-1, 1):
+            b.box((0.07, 0.05, h), (px, y + sy * (d / 2 + 0.02), z + h / 2), trim)
+    if door is not None:
+        dw, dh = door
+        b.box((dw + 0.3, 0.08, dh + 0.15), (x, y + d / 2 + 0.03, z + dh / 2 + 0.07), trim)
+        b.box((dw, 0.10, dh), (x, y + d / 2 + 0.05, z + dh / 2), mat("place_door", (0.10, 0.11, 0.13), rough=0.8))
+        for i in range(1, 5):
+            b.box((dw, 0.12, 0.04), (x, y + d / 2 + 0.05, z + dh * i / 5), trim)
+
+
+def _crate_stack(b, loc, wood, dark_wood, layout=((0, 0, 0), (1.0, 0.1, 0), (0.5, 0.05, 1))):
+    for ox, oy, level in layout:
+        c = Vector(loc) + Vector((ox, oy, 0.45 + level * 0.9))
+        b.box((0.9, 0.9, 0.9), c, wood)
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                b.box((0.08, 0.94, 0.08), c + Vector((sx * 0.43, 0, sz * 0.43)), dark_wood)
+                b.box((0.94, 0.08, 0.08), c + Vector((0, sx * 0.43, sz * 0.43)), dark_wood)
+
+
+def _barrel(b, loc, color):
+    x, y, z = loc
+    b.cylinder(0.30, 0.88, (x, y, z + 0.44), color, segments=10)
+    for dz in (0.2, 0.68):
+        b.cylinder(0.32, 0.05, (x, y, z + dz), mat("place_steel", (0.33, 0.34, 0.36), rough=0.5, metal=0.6), segments=10)
+
+
+def _sign(b, loc, post, board):
+    x, y, z = loc
+    for sx in (-1.1, 1.1):
+        b.cylinder(0.07, 3.4, (x + sx, y, z + 1.7), post, segments=6)
+    b.box((2.9, 0.10, 1.0), (x, y, z + 2.9), board)
+    b.box((2.5, 0.12, 0.16), (x, y, z + 3.1), mat("place_accent", (1.0, 0.31, 0.16), rough=0.6))
+    b.box((1.8, 0.12, 0.10), (x, y, z + 2.75), mat("place_white", (0.93, 0.92, 0.88), rough=0.7))
+
+
+def build_places():
+    """One object per delivery location. Origin = centre of the parking pad, the
+    truck stops there; buildings stand around it, leaving a 7 m clear circle."""
+    reset()
+    wall = mat("place_wall", (0.80, 0.74, 0.62), rough=0.9)
+    wall_blue = mat("place_wall_blue", (0.30, 0.46, 0.52), rough=0.85)
+    roof = mat("place_roof", (0.55, 0.22, 0.14), rough=0.8)
+    roof_grey = mat("place_roof_grey", (0.42, 0.44, 0.46), rough=0.6, metal=0.3)
+    trim = mat("place_trim", (0.22, 0.20, 0.18), rough=0.9)
+    wood = mat("place_wood", (0.62, 0.45, 0.26), rough=0.9)
+    dark_wood = mat("place_wood_dark", (0.36, 0.24, 0.14), rough=0.95)
+    steel = mat("place_steel", (0.33, 0.34, 0.36), rough=0.5, metal=0.6)
+    white = mat("place_white", (0.93, 0.92, 0.88), rough=0.7)
+    accent = mat("place_accent", (1.0, 0.31, 0.16), rough=0.6)
+    canvas = mat("place_canvas", (0.86, 0.80, 0.62), rough=1.0, double=True)
+    canvas_red = mat("place_canvas_red", (0.75, 0.26, 0.16), rough=1.0, double=True)
+    water = mat("place_water", (0.20, 0.50, 0.60), rough=0.2)
+    board = mat("place_board", (0.10, 0.11, 0.13), rough=0.8)
+
+    def pad(b):
+        """Painted parking bay and corner bollards."""
+        for sx in (-1, 1):
+            b.box((0.18, 6.4, 0.03), (sx * 2.2, 0, 0.015), white)
+        for sy in (-1, 1):
+            b.box((4.58, 0.18, 0.03), (0, sy * 3.2, 0.015), white)
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                b.cylinder(0.13, 0.9, (sx * 3.0, sy * 4.0, 0.45), accent, segments=8)
+                b.cylinder(0.14, 0.14, (sx * 3.0, sy * 4.0, 0.62), white, segments=8)
+
+    # --- central depot: big warehouse with loading dock
+    b = Builder("place_depot")
+    pad(b)
+    _shed(b, (16.0, 9.0, 5.0), (0, -14.5, 0), wall, roof_grey, trim, door=(4.6, 3.8))
+    b.box((16.0, 2.4, 0.9), (0, -8.9, 0.45), mat("place_concrete", (0.62, 0.60, 0.56), rough=0.95))
+    b.box((6.0, 0.6, 0.9), (-10.5, -9.0, 0.3), mat("place_concrete", (0.62, 0.60, 0.56), rough=0.95), Matrix.Rotation(0.0, 4, "X"))
+    _crate_stack(b, (-6.0, -8.9, 0.9), wood, dark_wood)
+    _crate_stack(b, (5.2, -8.8, 0.9), wood, dark_wood, layout=((0, 0, 0), (1.0, 0, 0), (2.0, 0.1, 0), (0.5, 0, 1), (1.5, 0, 1)))
+    _crate_stack(b, (9.5, 1.5, 0.0), wood, dark_wood)
+    for i in range(4):
+        _barrel(b, (-9.5 + (i % 2) * 0.7, 2.0 + (i // 2) * 0.7, 0), accent if i == 0 else steel)
+    _sign(b, (9.0, -7.0, 0), trim, board)
+    for sx in (-7.5, 7.5):  # floodlight masts
+        b.cylinder(0.10, 8.0, (sx, 8.5, 4.0), steel, segments=6)
+        b.box((1.2, 0.3, 0.4), (sx, 8.3, 8.1), trim)
+        b.box((1.0, 0.05, 0.3), (sx, 8.14, 8.1), mat("place_lamp", (1.0, 0.95, 0.75), emit=2.0))
+    b.finish()
+
+    # --- fishing harbour: blue hut, drying racks, boats on the sand
+    b = Builder("place_harbour")
+    pad(b)
+    _shed(b, (7.0, 5.5, 3.2), (-8.5, -11.0, 0), wall_blue, roof, trim, door=(2.2, 2.4))
+    _shed(b, (4.5, 4.0, 2.6), (2.5, -12.5, 0), wall, roof, trim, door=(1.6, 2.1))
+    for bx, by, rot in ((9.0, -5.0, 0.5), (11.5, 2.0, -0.3)):   # beached boats
+        m = Matrix.Translation((bx, by, 0)) @ Matrix.Rotation(rot, 4, "Z")
+        hull = [[m @ Vector((0, -2.6, 0.9))] * 4,
+                [m @ Vector((-0.9, -1.3, 0.85)), m @ Vector((-0.55, -1.3, 0.1)), m @ Vector((0.55, -1.3, 0.1)), m @ Vector((0.9, -1.3, 0.85))],
+                [m @ Vector((-1.0, 1.3, 0.8)), m @ Vector((-0.6, 1.3, 0.1)), m @ Vector((0.6, 1.3, 0.1)), m @ Vector((1.0, 1.3, 0.8))],
+                [m @ Vector((-0.7, 2.3, 0.8)), m @ Vector((-0.4, 2.3, 0.3)), m @ Vector((0.4, 2.3, 0.3)), m @ Vector((0.7, 2.3, 0.8))]]
+        hull[0] = [m @ Vector((-0.02, -2.6, 0.95)), m @ Vector((-0.02, -2.6, 0.5)), m @ Vector((0.02, -2.6, 0.5)), m @ Vector((0.02, -2.6, 0.95))]
+        b.loft(hull, white if bx < 10 else accent)
+        b.box((1.7, 0.25, 0.06), m @ Vector((0, 0.3, 0.62)), wood, Matrix.Rotation(rot, 4, "Z"))
+        b.box((1.5, 0.25, 0.06), m @ Vector((0, -1.0, 0.62)), wood, Matrix.Rotation(rot, 4, "Z"))
+    for i in range(3):   # net drying racks
+        x0 = -11.0 + i * 0.1
+        y0 = 1.5 + i * 2.6
+        for sx in (0, 4.0):
+            _tube(b, (x0 + sx, y0 - 0.5, 0), (x0 + sx, y0, 2.2), 0.05, dark_wood, 5)
+            _tube(b, (x0 + sx, y0 + 0.5, 0), (x0 + sx, y0, 2.2), 0.05, dark_wood, 5)
+        _tube(b, (x0, y0, 2.2), (x0 + 4.0, y0, 2.2), 0.04, dark_wood, 5)
+        b.face([Vector((x0 + 0.2, y0, 2.15)), Vector((x0 + 3.8, y0, 2.15)), Vector((x0 + 3.6, y0 + 0.25, 0.5)), Vector((x0 + 0.4, y0 + 0.25, 0.5))], canvas)
+    _crate_stack(b, (-3.0, -9.0, 0), wood, dark_wood, layout=((0, 0, 0), (1.0, 0.1, 0)))
+    for i in range(3):
+        _barrel(b, (6.5 + i * 0.75, -10.0, 0), wall_blue)
+    _sign(b, (-9.5, -5.5, 0), trim, board)
+    b.finish()
+
+    # --- east outpost: canvas tents, fuel drums, watch tower
+    b = Builder("place_outpost")
+    pad(b)
+    for tx, ty, tw, m in ((-8.5, -10.5, 6.0, canvas), (1.5, -12.0, 5.0, canvas_red)):
+        d = 5.0
+        ridge = 3.0
+        for sx in (-1, 1):
+            b.face([Vector((tx, ty - d / 2, ridge)), Vector((tx, ty + d / 2, ridge)),
+                    Vector((tx + sx * tw / 2, ty + d / 2, 0.05)), Vector((tx + sx * tw / 2, ty - d / 2, 0.05))], m)
+        b.face([Vector((tx - tw / 2, ty - d / 2, 0.05)), Vector((tx + tw / 2, ty - d / 2, 0.05)), Vector((tx, ty - d / 2, ridge))], m)
+        for sy in (-1, 1):
+            b.cylinder(0.06, ridge + 0.3, (tx, ty + sy * d / 2, (ridge + 0.3) / 2), dark_wood, segments=5)
+        _tube(b, (tx, ty - d / 2, ridge), (tx, ty + d / 2, ridge), 0.05, dark_wood, 5)
+    # watch tower
+    tx, ty = 9.5, -8.5
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            _tube(b, (tx + sx * 1.3, ty + sy * 1.3, 0), (tx + sx * 0.9, ty + sy * 0.9, 6.0), 0.09, dark_wood, 6)
+    for z in (2.0, 4.0):
+        for sx in (-1, 1):
+            k = 1.3 - 0.4 * z / 6.0
+            _tube(b, (tx + sx * k, ty - k, z), (tx + sx * k, ty + k, z), 0.05, dark_wood, 5)
+            _tube(b, (tx - k, ty + sx * k, z), (tx + k, ty + sx * k, z), 0.05, dark_wood, 5)
+    b.box((2.6, 2.6, 0.14), (tx, ty, 6.0), wood)
+    for sx in (-1, 1):
+        b.box((0.08, 2.6, 0.8), (tx + sx * 1.26, ty, 6.5), wood)
+        b.box((2.6, 0.08, 0.8), (tx, ty + sx * 1.26, 6.5), wood)
+        for sy in (-1, 1):
+            b.cylinder(0.05, 1.9, (tx + sx * 1.2, ty + sy * 1.2, 7.0), dark_wood, segments=5)
+    b.box((3.2, 3.2, 0.12), (tx, ty, 8.0), roof)
+    _tube(b, (tx, ty, 8.0), (tx, ty, 10.2), 0.03, steel, 5)
+    b.face([Vector((tx, ty, 10.2)), Vector((tx, ty, 9.5)), Vector((tx + 1.1, ty, 9.85))], canvas_red)
+    for i in range(6):
+        _barrel(b, (-10.5 + (i % 3) * 0.72, 3.0 + (i // 3) * 0.72, 0), accent if i % 2 else steel)
+    _crate_stack(b, (8.0, 3.0, 0), wood, dark_wood)
+    _sign(b, (-3.5, -8.5, 0), trim, board)
+    b.finish()
+
+    # --- radio camp: lattice mast with guy wires, equipment hut, dish
+    b = Builder("place_radio")
+    pad(b)
+    _shed(b, (5.5, 4.5, 2.8), (-8.0, -10.5, 0), wall, roof_grey, trim, door=(1.5, 2.1))
+    mx, my, mh = 7.0, -10.0, 22.0
+    legs = [(-0.7, -0.7), (0.7, -0.7), (0.7, 0.7), (-0.7, 0.7)]
+    for lx, ly in legs:
+        _tube(b, (mx + lx, my + ly, 0), (mx + lx * 0.25, my + ly * 0.25, mh), 0.06, accent, 5)
+    levels = 9
+    for i in range(levels):
+        z0 = mh * i / levels
+        z1 = mh * (i + 1) / levels
+        k0 = 1.0 - 0.75 * i / levels
+        k1 = 1.0 - 0.75 * (i + 1) / levels
+        for j in range(4):
+            a = legs[j]
+            c = legs[(j + 1) % 4]
+            _tube(b, (mx + a[0] * k0, my + a[1] * k0, z0), (mx + c[0] * k1, my + c[1] * k1, z1), 0.03, white if i % 2 else accent, 4)
+            _tube(b, (mx + a[0] * k1, my + a[1] * k1, z1), (mx + c[0] * k1, my + c[1] * k1, z1), 0.03, white if i % 2 else accent, 4)
+    _tube(b, (mx, my, mh), (mx, my, mh + 3.0), 0.03, steel, 5)
+    b.cylinder(0.14, 0.2, (mx, my, mh + 3.0), mat("place_beacon", (1.0, 0.1, 0.05), emit=3.0), segments=8)
+    for ang in (0.4, 2.5, 4.6):
+        _tube(b, (mx, my, mh * 0.7), (mx + math.cos(ang) * 9.0, my + math.sin(ang) * 9.0, 0), 0.015, trim, 4)
+    # dish
+    dx, dy = -1.0, -12.0
+    b.cylinder(0.12, 2.2, (dx, dy, 1.1), steel, segments=6)
+    dish_rot = Matrix.Translation((dx, dy, 2.4)) @ Matrix.Rotation(-0.9, 4, "X")
+    ring = [dish_rot @ Vector((math.cos(math.tau * i / 12) * 1.3, math.sin(math.tau * i / 12) * 1.3, 0.35)) for i in range(12)]
+    centre = dish_rot @ Vector((0, 0, 0))
+    for i in range(12):
+        b.face([centre, ring[i], ring[(i + 1) % 12]], mat("place_dish", (0.90, 0.90, 0.88), rough=0.5, double=True))
+    _tube(b, centre, dish_rot @ Vector((0, 0, 1.2)), 0.03, steel, 4)
+    b.box((1.2, 0.8, 1.0), (-11.5, 1.5, 0.5), steel)   # generator
+    b.box((1.0, 0.6, 0.12), (-11.5, 1.5, 1.06), accent)
+    _crate_stack(b, (9.5, 2.5, 0), wood, dark_wood, layout=((0, 0, 0), (1.0, 0.1, 0)))
+    _sign(b, (-3.0, -8.5, 0), trim, board)
+    b.finish()
+
+    # --- dune wells: water tower, stone well, palm-thatch shelter
+    b = Builder("place_wells")
+    pad(b)
+    tx, ty = -8.5, -10.5
+    for i in range(4):
+        a = math.tau * (i + 0.5) / 4
+        _tube(b, (tx + math.cos(a) * 1.9, ty + math.sin(a) * 1.9, 0), (tx + math.cos(a) * 1.3, ty + math.sin(a) * 1.3, 6.0), 0.10, steel, 6)
+        a2 = math.tau * (i + 1.5) / 4
+        _tube(b, (tx + math.cos(a) * 1.8, ty + math.sin(a) * 1.8, 1.0), (tx + math.cos(a2) * 1.4, ty + math.sin(a2) * 1.4, 5.0), 0.04, steel, 4)
+    b.cylinder(2.0, 2.8, (tx, ty, 7.4), wall_blue, segments=14)
+    b.cylinder(2.08, 0.12, (tx, ty, 6.6), steel, segments=14)
+    b.cylinder(2.08, 0.12, (tx, ty, 8.2), steel, segments=14)
+    b.cylinder(2.15, 0.9, (tx, ty, 9.25), roof, segments=14, radius2=0.1)
+    _tube(b, (tx + 1.0, ty + 1.9, 6.0), (tx + 1.0, ty + 2.0, 0.6), 0.06, steel, 5)
+    # stone well
+    wx, wy = 2.5, -11.0
+    stone = mat("place_stone", (0.63, 0.58, 0.50), rough=1.0)
+    for i in range(10):
+        a = math.tau * i / 10
+        b.box((0.85, 0.5, 0.9), (wx + math.cos(a) * 1.3, wy + math.sin(a) * 1.3, 0.45), stone, Matrix.Rotation(a + math.pi / 2, 4, "Z"))
+    b.cylinder(1.15, 0.05, (wx, wy, 0.6), water, segments=12)
+    for sx in (-1, 1):
+        b.cylinder(0.08, 2.6, (wx + sx * 1.5, wy, 1.3), dark_wood, segments=5)
+    _tube(b, (wx - 1.6, wy, 2.5), (wx + 1.6, wy, 2.5), 0.07, dark_wood, 6)
+    _tube(b, (wx, wy, 2.5), (wx, wy, 1.2), 0.015, trim, 4)
+    b.box((0.35, 0.35, 0.4), (wx, wy, 1.05), wood)
+    # shelter
+    sx0, sy0 = 9.5, -8.0
+    for ax in (-1, 1):
+        for ay in (-1, 1):
+            b.cylinder(0.08, 2.9, (sx0 + ax * 2.0, sy0 + ay * 1.6, 1.45), dark_wood, segments=5)
+    b.box((4.8, 4.0, 0.16), (sx0, sy0, 2.95), mat("place_thatch", (0.66, 0.55, 0.30), rough=1.0), Matrix.Rotation(0.12, 4, "Y"))
+    _crate_stack(b, (sx0 - 1.0, sy0, 0), wood, dark_wood, layout=((0, 0, 0), (1.0, 0.1, 0)))
+    for i in range(4):
+        _barrel(b, (-11.0 + (i % 2) * 0.72, 2.0 + (i // 2) * 0.72, 0), wall_blue)
+    _sign(b, (-3.5, -8.0, 0), trim, board)
+    b.finish()
+    export("places")
+
+
+def build_cargo():
+    """Cargo crate (0.52 x 0.52 x 0.48 m), origin at its centre."""
+    reset()
+    wood = mat("cargo_wood", (0.70, 0.52, 0.30), rough=0.9)
+    frame = mat("cargo_frame", (0.40, 0.27, 0.15), rough=0.95)
+    band = mat("cargo_band", (1.0, 0.31, 0.16), rough=0.6)
+    b = Builder("crate")
+    w, d, h = 0.50, 0.50, 0.46
+    b.box((w, d, h), (0, 0, 0), wood)
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            b.box((0.05, d + 0.02, 0.05), (sx * (w / 2 - 0.015), 0, sz * (h / 2 - 0.015)), frame)
+            b.box((w + 0.02, 0.05, 0.05), (0, sx * (d / 2 - 0.015), sz * (h / 2 - 0.015)), frame)
+        for sy in (-1, 1):
+            b.box((0.05, 0.05, h + 0.02), (sx * (w / 2 - 0.015), sy * (d / 2 - 0.015), 0), frame)
+        b.box((0.012, 0.30, 0.04), (sx * (w / 2 + 0.004), 0, 0), frame, Matrix.Rotation(0.7, 4, "X"))
+    b.box((0.10, d + 0.025, 0.012), (0, 0, h / 2 + 0.004), band)
+    b.box((0.012, 0.10, h + 0.02), (0, d / 2 + 0.006, 0), band)
+    b.box((0.012, 0.10, h + 0.02), (0, -d / 2 - 0.006, 0), band)
+    b.finish()
+    export("cargo")
+
+
 if __name__ == "__main__":
     build_car()
     build_rocks()
     build_shrubs()
     build_pole()
     build_markers()
+    build_places()
+    build_cargo()

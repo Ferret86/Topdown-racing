@@ -23,6 +23,11 @@ func snap() -> void:
 	_snap = true
 
 
+## Current rotation around the vertical axis (0 = looking north).
+func yaw() -> float:
+	return _yaw
+
+
 func toggle_mode() -> void:
 	mode = (mode + 1) % 2
 

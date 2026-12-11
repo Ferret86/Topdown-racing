@@ -111,6 +111,19 @@ def catmull_rom_closed(pts, step=2.0):
 ctrl_world = [(x, float(coast_z(x)) + s) for x, s in ROUTE_CTRL]
 route, route_len = catmull_rom_closed(ctrl_world, step=2.0)
 
+# ---------------------------------------------------------------- places ---
+# Delivery locations: (id, display name, x, metres inland, yaw in degrees).
+# Each gets a flat pad; the model in assets/models/places.glb is placed on it.
+PLACE_DEFS = [
+    ("depot", "CENTRAL DEPOT", 30, 200, 20),
+    ("harbour", "FISHING HARBOUR", -40, 52, 180),
+    ("outpost", "EAST OUTPOST", 335, 425, -60),
+    ("radio", "RADIO CAMP", -255, 170, 100),
+    ("wells", "DUNE WELLS", -250, 520, 140),
+]
+PLACE_XZ = np.array([(x, float(coast_z(x)) + s) for _i, _n, x, s, _y in PLACE_DEFS])
+PAD_RADIUS = 20.0
+
 # ----------------------------------------------------------- heightfield ---
 axis = np.linspace(-SIZE / 2, SIZE / 2, N)
 X, Z = np.meshgrid(axis, axis)  # arrays indexed [iz, ix]
@@ -145,6 +158,14 @@ height = base + dunes * (1.0 - 0.72 * road_w)
 # tall dune walls at the land borders (sea side stays open)
 edge = np.maximum(np.abs(X), Z)
 height += 30.0 * smoothstep(440.0, 512.0, edge) ** 2 * smoothstep(-40.0, 60.0, S)
+
+# flat pads for the delivery locations
+for px, pz in PLACE_XZ:
+    pd = np.sqrt((X - px) ** 2 + (Z - pz) ** 2)
+    near = pd < 12.0
+    h0 = float(height[near].mean())
+    w = 1.0 - smoothstep(PAD_RADIUS, PAD_RADIUS + 26.0, pd)
+    height = height * (1.0 - w) + h0 * w
 
 height = height.astype(np.float32)
 road_mask = (1.0 - smoothstep(3.5, ROAD_HALF_WIDTH + 2.5, dist)).astype(np.float32)
@@ -185,6 +206,8 @@ def scatter(count, min_road, min_s, max_s=1e9, cluster=None, tries=40):
         ok = ((sample(dist, px, pz) > min_road) & (np.abs(px) < 480) & (np.abs(pz) < 480))
         s = pz - coast_z(px)
         ok &= (s > min_s) & (s < max_s)
+        for qx, qz in PLACE_XZ:
+            ok &= (px - qx) ** 2 + (pz - qz) ** 2 > (PAD_RADIUS + 6.0) ** 2
         for x, z in zip(px[ok], pz[ok]):
             out.append((float(x), float(z)))
             if len(out) >= count:
@@ -219,7 +242,8 @@ t = -470.0
 while t < 470.0:
     px = t
     pz = float(coast_z(px)) + 205.0 + 45.0 * math.sin(px / 210.0)
-    if float(sample(dist, px, pz)) > ROAD_HALF_WIDTH + 6.0:
+    clear = min(math.hypot(px - qx, pz - qz) for qx, qz in PLACE_XZ) > PAD_RADIUS + 14.0
+    if clear and float(sample(dist, px, pz)) > ROAD_HALF_WIDTH + 6.0:
         y = float(sample(height, px, pz))
         nx = t + 1.0
         nz = float(coast_z(nx)) + 205.0 + 45.0 * math.sin(nx / 210.0)
@@ -239,6 +263,9 @@ world = {
     "pebbles": pebbles,
     "shrubs": shrubs,
     "poles": poles,
+    "places": [{"id": pid, "name": name, "x": round(float(px), 2), "z": round(float(pz), 2),
+                "y": round(float(sample(height, px, pz)), 2), "yaw": math.radians(yaw)}
+               for (pid, name, _x, _s, yaw), (px, pz) in zip(PLACE_DEFS, PLACE_XZ)],
     "height_f32": base64.b64encode(height.tobytes()).decode("ascii"),
     "road_u8": base64.b64encode((road_mask * 255).astype(np.uint8).tobytes()).decode("ascii"),
 }
@@ -259,6 +286,9 @@ try:
         img[int((z + 512) / CELL), int((x + 512) / CELL)] = [90, 70, 60]
     for x, y, z, _ in poles:
         img[int((z + 512) / CELL), int((x + 512) / CELL)] = [255, 0, 0]
+    for px, pz in PLACE_XZ:
+        img[int((pz + 512) / CELL) - 2:int((pz + 512) / CELL) + 3,
+            int((px + 512) / CELL) - 2:int((px + 512) / CELL) + 3] = [255, 60, 30]
     for c in checkpoints:
         x, y, z = route_pts[c]
         img[int((z + 512) / CELL) - 1:int((z + 512) / CELL) + 2,

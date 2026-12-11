@@ -41,12 +41,17 @@ func open(new_mode: String) -> void:
 	_buttons.clear()
 	match mode:
 		"main":
-			_add("START RACE", "start", true)
+			_add("DELIVERIES", "delivery", true)
+			_add("TIME TRIAL", "start")
 			_add("CONTROLS", "controls")
 			_add("QUIT", "quit")
 		"pause":
 			_add("RESUME", "resume", true)
 			_add("RESTART RACE", "restart")
+			_add("CONTROLS", "controls")
+			_add("MAIN MENU", "menu")
+		"pause_delivery":
+			_add("RESUME", "resume", true)
 			_add("CONTROLS", "controls")
 			_add("MAIN MENU", "menu")
 		"finish":
@@ -95,8 +100,8 @@ func _layout() -> void:
 	match mode:
 		"main":
 			for i in _buttons.size():
-				_buttons[i].position = Vector2(110 - i * gap * UI.SKEW, size.y * 0.5 + 20 + i * gap)
-		"pause":
+				_buttons[i].position = Vector2(110 - i * gap * UI.SKEW, size.y * 0.5 + 10 + i * gap)
+		"pause", "pause_delivery":
 			var top := size.y * 0.5 - 90
 			for i in _buttons.size():
 				_buttons[i].position = Vector2(size.x * 0.5 - 215 - i * gap * UI.SKEW + 30, top + i * gap)
@@ -121,7 +126,7 @@ func _draw() -> void:
 	match mode:
 		"main":
 			_draw_main()
-		"pause":
+		"pause", "pause_delivery":
 			_draw_pause()
 		"finish":
 			_draw_finish()
@@ -152,7 +157,7 @@ func _draw_main() -> void:
 	var x := 110.0 - (1.0 - ease_in) * 50.0
 	var y := size.y * 0.5 - 250.0
 	UI.hatch(self, Rect2(x + 6, y - 132, 190, 14), UI.ACCENT, 12.0, 10.0)
-	UI.text(self, UI.FONT_HEAD, Vector2(x + 220, y - 116), str(info.get("tagline", "ARCADE RALLY TIME TRIAL")), 28, UI.MUTED)
+	UI.text(self, UI.FONT_HEAD, Vector2(x + 220, y - 116), str(info.get("tagline", "")), 28, UI.MUTED)
 	UI.text(self, UI.FONT_DISPLAY, Vector2(x, y + 20), str(info.get("title", "TOPDOWN")), 170)
 	var tw := UI.text_width(UI.FONT_DISPLAY, str(info.get("title", "TOPDOWN")), 170)
 	UI.text(self, UI.FONT_DISPLAY, Vector2(x - 34, y + 160), str(info.get("title_accent", "RACING")), 170, UI.ACCENT)
@@ -163,7 +168,7 @@ func _draw_main() -> void:
 	# event card
 	var card := Rect2(size.x - 600, size.y - 270, 520, 190)
 	UI.panel(self, card)
-	UI.text(self, UI.FONT_HEAD, Vector2(card.position.x + 58, card.position.y + 40), "NEXT EVENT", 24, UI.ACCENT)
+	UI.text(self, UI.FONT_HEAD, Vector2(card.position.x + 58, card.position.y + 40), "TIME TRIAL", 24, UI.ACCENT)
 	UI.text(self, UI.FONT_DISPLAY, Vector2(card.position.x + 48, card.position.y + 100), str(info.get("track", "")), 62)
 	draw_line(Vector2(card.position.x + 30, card.position.y + 118), Vector2(card.end.x - 10, card.position.y + 118), UI.LINE, 1.5)
 	var cols := [["LENGTH", "%.1f KM" % float(info.get("length_km", 0.0)), UI.TEXT], ["LAPS", str(info.get("laps", 3)), UI.TEXT],
@@ -173,6 +178,15 @@ func _draw_main() -> void:
 		UI.text(self, UI.FONT_HEAD, Vector2(cx, card.position.y + 146), col[0], 20, UI.MUTED)
 		UI.text(self, UI.FONT_HEAD, Vector2(cx - 5, card.position.y + 178), col[1], 32, col[2])
 		cx += 150.0 if col[0] != "LAPS" else 110.0
+
+	# career card
+	var career := Rect2(size.x - 600 + 190 * UI.SKEW - 18, size.y - 400, 520, 110)
+	UI.panel(self, career, UI.BG, UI.ACCENT_HOT)
+	UI.text(self, UI.FONT_HEAD, Vector2(career.position.x + 50, career.position.y + 40), "DELIVERY CAREER", 24, UI.ACCENT_HOT)
+	UI.text(self, UI.FONT_HEAD, Vector2(career.position.x + 36, career.position.y + 88), "EARNED", 20, UI.MUTED)
+	UI.text(self, UI.FONT_HEAD, Vector2(career.position.x + 104, career.position.y + 90), "$ %d" % int(info.get("money", 0)), 32, UI.GOOD)
+	UI.text(self, UI.FONT_HEAD, Vector2(career.position.x + 270, career.position.y + 88), "DELIVERIES", 20, UI.MUTED)
+	UI.text(self, UI.FONT_HEAD, Vector2(career.position.x + 372, career.position.y + 90), str(int(info.get("deliveries", 0))), 32)
 
 	UI.hints(self, Vector2(96, size.y - 44), [["↑", ""], ["↓", "SELECT"], ["ENTER", "CONFIRM"]])
 	UI.text(self, UI.FONT_BODY, Vector2(size.x - 400, size.y - 34), str(info.get("version", "")), 20, Color(1, 1, 1, 0.4), HORIZONTAL_ALIGNMENT_RIGHT, 360, false)

@@ -12,6 +12,7 @@ var road_half_width := 7.0
 var heights := PackedFloat32Array()
 var route := PackedVector3Array()
 var checkpoints := PackedInt32Array()
+var places: Array[Dictionary] = []   ## delivery locations: id, name, pos, yaw
 
 var _data: Dictionary
 var _height_tex: ImageTexture
@@ -47,6 +48,7 @@ func _ready() -> void:
 	_build_shrubs()
 	_build_poles()
 	_build_route_markers()
+	_build_places()
 
 
 # ---------------------------------------------------------------- queries ---
@@ -101,6 +103,11 @@ func nearest_route_index(pos: Vector3, hint := -1, window := 60) -> int:
 
 func is_out_of_bounds(pos: Vector3) -> bool:
 	return absf(pos.x) > 485.0 or pos.z > 485.0 or pos.z < -500.0 or pos.y < DEEP_WATER_Y
+
+
+func hide_checkpoint_beacons() -> void:
+	for b in _beacons:
+		b.visible = false
 
 
 func set_active_checkpoint(cp: int) -> void:
@@ -388,6 +395,33 @@ func _build_poles() -> void:
 		mi.name = "Wires"
 		mi.mesh = am
 		add_child(mi)
+
+
+func _build_places() -> void:
+	var meshes := _meshes_from("res://assets/models/places.glb")
+	for p in _data.get("places", []):
+		var pos := Vector3(p["x"], p["y"], p["z"])
+		var xf := Transform3D(Basis(Vector3.UP, p["yaw"]), pos)
+		var mesh: Mesh = meshes["place_" + String(p["id"])]
+		var mi := MeshInstance3D.new()
+		mi.name = "Place_" + String(p["id"])
+		mi.mesh = mesh
+		mi.transform = xf
+		add_child(mi)
+		var body := StaticBody3D.new()
+		var cs := CollisionShape3D.new()
+		cs.shape = mesh.create_trimesh_shape()
+		body.add_child(cs)
+		body.transform = xf
+		add_child(body)
+		places.append({"id": p["id"], "name": p["name"], "pos": pos, "yaw": float(p["yaw"])})
+
+
+## Parking spot of a place, facing out of the bay.
+func place_transform(index: int, height := 0.8) -> Transform3D:
+	var p: Dictionary = places[index]
+	var pos: Vector3 = p["pos"]
+	return Transform3D(Basis(Vector3.UP, p["yaw"]), pos + Vector3(0, height, 0))
 
 
 func _build_route_markers() -> void:

@@ -3,6 +3,7 @@ extends CanvasLayer
 ## All player-facing text lives in scripts/ui/ (English for now).
 
 signal start_requested
+signal delivery_requested
 signal resume_requested
 signal restart_requested
 signal menu_requested
@@ -31,6 +32,8 @@ func _on_action(id: String) -> void:
 	match id:
 		"start":
 			start_requested.emit()
+		"delivery":
+			delivery_requested.emit()
 		"resume":
 			resume_requested.emit()
 		"restart":
@@ -53,10 +56,10 @@ func show_race() -> void:
 	race.reset_hints()
 
 
-func show_pause(paused: bool) -> void:
+func show_pause(paused: bool, delivery := false) -> void:
 	race.visible = not paused
 	if paused:
-		menu.open("pause")
+		menu.open("pause_delivery" if delivery else "pause")
 	else:
 		menu.close()
 

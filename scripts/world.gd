@@ -46,6 +46,7 @@ var _done: Array[Dictionary] = []
 var _mutex := Mutex.new()
 var _hcache := {}
 var _last_focus := Vector3(INF, INF, INF)
+var _mood := -1.0                    # current blend of light and haze: 0 desert .. 1 rock coast
 var _features := {}                  # Vector2i -> {poles: [int], places: [int]}
 var _pole_xf: Array[Transform3D] = []
 
@@ -58,7 +59,6 @@ var _water_mesh: PlaneMesh
 var _rock_meshes: Array[Mesh] = []
 var _rock_shapes: Array[Shape3D] = []
 var _shrub_meshes: Array[Mesh] = []
-var _boulder_mat: StandardMaterial3D
 var _pole_mesh: Mesh
 var _pole_shape: CylinderShape3D
 var _wire_mat: StandardMaterial3D
@@ -227,6 +227,8 @@ func _physics_process(_delta: float) -> void:
 	var jumped := points[0].distance_to(_last_focus) > 40.0
 	_last_focus = points[0]
 
+	_update_mood(points[-1])
+
 	var wanted := {}
 	for p in points:
 		var lo := _tile_of(p.x - LOAD_DIST, p.z - LOAD_DIST)
@@ -272,6 +274,37 @@ func _physics_process(_delta: float) -> void:
 		_jobs.erase(d["key"])
 		if wanted.has(d["key"]) and not _tiles.has(d["key"]):
 			_spawn_tile(d["key"], d)
+
+
+## 0 in the desert .. 1 on the rock coast, read from the ground mask of a loaded tile.
+func rock_coast_at(x: float, z: float) -> float:
+	var key := _tile_of(x, z)
+	if not _tiles.has(key):
+		return -1.0
+	var o := _tile_origin(key)
+	var img: Image = _tiles[key]["mask"]
+	return img.get_pixel(clampi(int((x - o.x) / cell) + 1, 0, _n - 1), clampi(int((z - o.y) / cell) + 1, 0, _n - 1)).g
+
+
+## Light and air follow the region: warm sandy haze in the desert, clear sea light on the
+## rock coast. Changes slowly, so it is never noticed as a switch.
+func _update_mood(at: Vector3) -> void:
+	var target := rock_coast_at(at.x, at.z)
+	if target < 0.0:
+		return
+	if _mood < 0.0:
+		_mood = target
+	elif is_equal_approx(_mood, target):
+		return
+	else:
+		_mood = move_toward(_mood, target, 0.15 / Engine.physics_ticks_per_second)
+	var env: Environment = ($Environment as WorldEnvironment).environment
+	env.fog_light_color = Color(0.93, 0.82, 0.62).lerp(Color(0.72, 0.82, 0.90), _mood)
+	env.fog_density = lerpf(0.0012, 0.0006, _mood)
+	env.background_color = Color(0.80, 0.72, 0.58).lerp(Color(0.60, 0.72, 0.82), _mood)
+	env.ambient_light_color = Color(0.74, 0.70, 0.78).lerp(Color(0.70, 0.77, 0.88), _mood)
+	env.adjustment_saturation = lerpf(1.0, 1.10, _mood)
+	($Sun as DirectionalLight3D).light_color = Color(1.0, 0.93, 0.80).lerp(Color(1.0, 0.97, 0.91), _mood)
 
 
 func _tile_of(x: float, z: float) -> Vector2i:
@@ -333,6 +366,7 @@ func _decode_tile(key: Vector2i, full: bool) -> Dictionary:
 	var o := count * 5
 	d["water"] = (raw[o] & 1) != 0
 	d["cliffs"] = (raw[o] & 2) != 0
+	d["rocky"] = (raw[o] & 4) != 0
 	var counts := [raw.decode_u32(o + 1), raw.decode_u32(o + 5), raw.decode_u32(o + 9), raw.decode_u32(o + 13)]
 	o += 17
 	var lists: Array[PackedFloat32Array] = []
@@ -367,7 +401,7 @@ func _spawn_tile(key: Vector2i, d: Dictionary) -> void:
 	var root := Node3D.new()
 	root.name = "Tile_%d_%d" % [key.x, key.y]
 	add_child(root)
-	_tiles[key] = {"root": root, "h": d["h"]}
+	_tiles[key] = {"root": root, "h": d["h"], "mask": d["mask_img"]}
 	_hcache.erase(key)
 
 	var height_tex := ImageTexture.create_from_image(d["height_img"])
@@ -412,10 +446,22 @@ func _spawn_tile(key: Vector2i, d: Dictionary) -> void:
 		sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(sea)
 
+	# On the rock coast every stone - formation, boulder or pebble - is drawn with the same
+	# rock shader as the cliffs and reads the ground it lies on.
+	var rock_mat: ShaderMaterial = null
+	var stone_mat: ShaderMaterial = null
+	if d["rocky"] or d["cliffs"] or _features.get(key, {}).has("cliffs"):
+		rock_mat = _cliff_mat.duplicate()
+		rock_mat.set_shader_parameter("height_tex", height_tex)
+		rock_mat.set_shader_parameter("mask_tex", mask_tex)
+		rock_mat.set_shader_parameter("tile_origin", origin)
+		stone_mat = rock_mat.duplicate()
+		stone_mat.set_shader_parameter("relief_strength", 0.0)
+		stone_mat.set_shader_parameter("turf_cap", 0.0)
 	for v in 4:
-		_add_multimesh(root, _rock_meshes[v], d["rock_buffers"][v])
-		_add_multimesh(root, _rock_meshes[v], d["pebble_buffers"][v])
-		_add_multimesh(root, _rock_meshes[v], d["boulder_buffers"][v], _boulder_mat)
+		_add_multimesh(root, _rock_meshes[v], d["rock_buffers"][v], stone_mat if d["rocky"] else null)
+		_add_multimesh(root, _rock_meshes[v], d["pebble_buffers"][v], stone_mat if d["rocky"] else null)
+		_add_multimesh(root, _rock_meshes[v], d["boulder_buffers"][v], stone_mat)
 	for v in 3:
 		_add_multimesh(root, _shrub_meshes[v], d["shrub_buffers"][v])
 	var rows: PackedFloat32Array = d["rocks"]
@@ -434,14 +480,8 @@ func _spawn_tile(key: Vector2i, d: Dictionary) -> void:
 		_spawn_poles(root, feats["poles"])
 	for index in feats.get("places", []):
 		_spawn_place(root, index)
-	if feats.has("cliffs"):
-		# formations read the terrain under them, so they can blend into it
-		var rock_mat: ShaderMaterial = _cliff_mat.duplicate()
-		rock_mat.set_shader_parameter("height_tex", height_tex)
-		rock_mat.set_shader_parameter("mask_tex", mask_tex)
-		rock_mat.set_shader_parameter("tile_origin", origin)
-		for index in feats["cliffs"]:
-			_spawn_cliff(root, index, rock_mat)
+	for index in feats.get("cliffs", []):
+		_spawn_cliff(root, index, rock_mat)
 
 
 func _add_multimesh(parent: Node, mesh: Mesh, buffer: PackedFloat32Array, material: Material = null) -> void:
@@ -622,9 +662,6 @@ func _setup_props() -> void:
 		var mesh: Mesh = rocks["rock_%d" % v]
 		_rock_meshes.append(mesh)
 		_rock_shapes.append(mesh.create_convex_shape(true, true))
-	_boulder_mat = StandardMaterial3D.new()   # dark wet rock of the cliff coast
-	_boulder_mat.albedo_color = Color(0.36, 0.36, 0.38)
-	_boulder_mat.roughness = 0.85
 	var shrubs := _meshes_from("res://assets/models/shrubs.glb")
 	for v in 3:
 		_shrub_meshes.append(shrubs["shrub_%d" % v])

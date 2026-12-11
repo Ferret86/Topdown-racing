@@ -6,8 +6,8 @@ shader_type spatial;
 #include "res://shaders/coast.gdshaderinc"
 #include "res://shaders/rock.gdshaderinc"
 
-uniform vec3 heath_a : source_color = vec3(0.36, 0.42, 0.20);
-uniform vec3 heath_b : source_color = vec3(0.52, 0.50, 0.27);
+uniform float relief_strength = 0.45;
+uniform float turf_cap = 1.0;         // 0 for loose boulders: nothing grows on top of them  // 0 for loose boulders, which are too coarse to deform
 
 varying vec3 wpos;
 varying float up;
@@ -18,7 +18,7 @@ void vertex() {
 	// the same relief as the terrain cliffs, fading out on flat tops
 	float scale = length(MODEL_MATRIX[0].xyz);
 	float face = 1.0 - smoothstep(0.55, 0.9, n.y);
-	VERTEX += NORMAL * rock_relief(p) * 0.45 * face / scale;
+	VERTEX += NORMAL * rock_relief(p) * relief_strength * face / scale;
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	up = n.y;
 }
@@ -46,21 +46,21 @@ void fragment() {
 	float contact = known * (1.0 - smoothstep(0.0, 1.8 + 1.4 * n_hi, above));
 
 	// heath settles on anything flat enough, well above the spray ...
-	vec3 heath = mix(heath_a, heath_b, clamp(n_low * 0.9 + n_hi * 0.5 - 0.2, 0.0, 1.0)) * (0.88 + 0.24 * n_mid);
-	float grass = smoothstep(0.80, 0.90, up + (n_hi - 0.5) * 0.08) * smoothstep(5.0, 8.0, wpos.y + n_mid * 2.0);
+	vec3 heath = heath_albedo(wpos, n_low, n_mid, n_hi);
+	float grass = smoothstep(0.80, 0.90, up + (n_hi - 0.5) * 0.08) * smoothstep(5.0, 8.0, wpos.y + n_mid * 2.0) * turf_cap;
 	// ... and the turf of the ground creeps a little way up the rock
 	grass = max(grass, contact * turf_below * smoothstep(0.25, 0.6, up + n_mid * 0.3));
 	col = mix(col, heath, grass);
-	// wet, weed-dark rock in the splash zone
-	float wet = 1.0 - smoothstep(0.6, 2.6, wpos.y + n_mid * 1.2);
-	col *= mix(1.0, 0.55, wet);
-	// soft shadow where rock meets ground, as between two parts of the same cliff
-	col *= mix(1.0, 0.70, known * (1.0 - smoothstep(0.0, 2.6, above)) * (1.0 - grass));
+	// wet at the waterline, exactly like the terrain rock next to it
+	float wet = 1.0 - smoothstep(0.02, 0.5, wpos.y);
+	col = wet_rock(col, wpos.y, n_mid);
+	// a faint crease where rock meets ground
+	col *= mix(1.0, 0.88, known * (1.0 - smoothstep(0.0, 0.9, above)) * (1.0 - grass));
 	// COLOR.r was baked in Blender: daylight reaching the rock (caves, undersides)
 	col *= mix(0.10, 1.0, COLOR.r);
 
 	ALBEDO = col;
-	ROUGHNESS = mix(0.92, 0.4, wet);
-	SPECULAR = mix(0.15, 0.5, wet);
-	NORMAL = normalize(mix(NORMAL, facet, 0.6 * (1.0 - grass)));
+	ROUGHNESS = mix(0.95, 0.45, wet);
+	SPECULAR = mix(0.15, 0.7, wet);
+	NORMAL = normalize(mix(NORMAL, facet, ROCK_FACETING * (1.0 - grass)));
 }

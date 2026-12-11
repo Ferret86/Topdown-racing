@@ -11,8 +11,6 @@ uniform vec3 sand_dark : source_color = vec3(0.80, 0.66, 0.45);
 uniform vec3 sand_wet : source_color = vec3(0.58, 0.45, 0.30);
 uniform vec3 road_tint : source_color = vec3(0.95, 0.86, 0.68);
 uniform float ripple_strength = 0.32;
-uniform vec3 heath_a : source_color = vec3(0.36, 0.42, 0.20);
-uniform vec3 heath_b : source_color = vec3(0.52, 0.50, 0.27);
 uniform vec3 track_dirt : source_color = vec3(0.56, 0.47, 0.34);
 
 varying vec3 wpos;
@@ -61,8 +59,7 @@ void fragment() {
 	// --- rock coast: heath on the flats, layered rock wherever the ground is steep.
 	// Vegetation creeps into the sand in patches long before the cliffs start.
 	float rocky = smoothstep(0.22, 0.78, mask.g + (n_mid - 0.5) * 0.42 + (n_low - 0.5) * 0.5);
-	vec3 heath = mix(heath_a, heath_b, clamp(n_low * 0.9 + n_hi * 0.5 - 0.2, 0.0, 1.0));
-	heath *= 0.88 + 0.24 * n_mid;
+	vec3 heath = heath_albedo(wpos, n_low, n_mid, n_hi);
 	heath = mix(heath, track_dirt * (0.92 + 0.12 * n_hi), road * 0.85);
 	// Rock is drawn with hard facets: the true face normal of each triangle replaces the
 	// smooth terrain normal, so cliffs read as broken stone instead of soft hills.
@@ -80,7 +77,7 @@ void fragment() {
 	col = mix(col, coast_col, max(rocky, steep * smoothstep(0.05, 0.3, mask.g)));
 	float bare = max(rocky, steep * mask.g);
 	float stone = steep * smoothstep(0.05, 0.3, mask.g);
-	NORMAL = normalize(mix(NORMAL, facet, stone * 0.6));
+	NORMAL = normalize(mix(NORMAL, facet, stone * ROCK_FACETING));
 
 	// --- beach: damp band, freshly wetted sheen, submerged sand with caustics
 	float damp = 1.0 - smoothstep(0.30, 0.80 + 0.30 * n_mid, wpos.y);

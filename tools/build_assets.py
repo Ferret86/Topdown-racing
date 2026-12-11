@@ -1051,7 +1051,7 @@ def _sculpt(name, field, lo, hi, material, shade=None, voxel=0.4, faces=5000, lo
 
 def build_cliffs():
     """Rock formations for the cliff coast. Front (the open, seaward side) is -Y; the origin
-    sits at sea level for arch, needle and cave, and at the cliff top for the overhang."""
+    sits at sea level."""
     reset()
     rock = mat("cliff_rock", (0.45, 0.45, 0.46), rough=0.9)
 
@@ -1065,34 +1065,18 @@ def build_cliffs():
         shade=lambda x, y, z: 1.0 - 0.6 * np.clip(_ellipsoid(x, y, z, hole[0], (8.0, 5.0, 9.6)) / 2.0, 0, 1),
         location=(0, 0, 0))
 
-    # stack: a leaning, splintered tooth of rock with a smaller one at its side
-    _sculpt("rock_needle", _rock_solid(
-        [((0.0, 0.0, -1.0), (6.2, 4.6, 5.5)), ((0.8, 0.3, 4.5), (3.6, 2.8, 5.5)),
-         ((2.0, 0.6, 9.5), (2.0, 1.7, 4.6)), ((3.0, 0.8, 13.0), (0.9, 0.8, 2.6)),
-         ((-4.2, 1.2, 1.5), (2.2, 2.0, 5.2)), ((-5.0, 1.5, 5.5), (0.9, 0.9, 2.2)),
-         ((3.5, -2.5, 0.0), (2.6, 2.2, 2.8))], [], seed=7),
-        (-10, -8, -7), (10, 8, 18), rock, faces=3000, location=(40, 0, 0))
+    # stack: what is left when an arch falls - a tall, leaning block with a turf cap
+    _sculpt("rock_stack", _rock_solid(
+        [((0.0, 0.0, 1.0), (5.6, 4.8, 9.0)), ((0.6, 0.3, 7.5), (4.4, 3.8, 5.5)),
+         ((1.0, 0.4, 11.0), (3.6, 3.0, 3.0)), ((-4.4, 1.0, -1.0), (3.2, 3.0, 4.6)),
+         ((3.6, -2.4, -1.5), (3.0, 2.6, 3.4))], [], seed=7, top=13.2),
+        (-10, -8, -7), (10, 8, 16), rock, faces=3500, location=(40, 0, 0))
 
-    # sea cave: a buttress with a vault running back into the dark
-    vault = ((0.0, -4.0, -0.5), (6.4, 12.0, 7.4))
-    _sculpt("rock_cave", _rock_solid(
-        [((0.0, 3.0, 1.0), (14.0, 9.5, 13.0)), ((-9.5, 0.5, -1.0), (5.5, 6.5, 8.5)),
-         ((10.0, 1.5, -1.0), (5.0, 6.5, 7.5)), ((-3.0, 4.0, 10.0), (7.0, 6.0, 4.5))],
-        [vault, ((2.0, 5.0, 0.5), (3.2, 5.5, 4.0))], seed=11),
-        (-18, -9, -7), (18, 14, 17), rock,
-        shade=lambda x, y, z: 1.0 - 0.92 * np.clip(
-            (_ellipsoid(x, y, z, vault[0], (7.6, 13.0, 8.6)) > 0) * (y + 8.0) / 5.0, 0, 1),
-        location=(80, 0, 0))
-
-    # overhang: the brow of the cliff undercut by the weather, jutting out over the drop
-    under = ((0.0, -7.5, -5.2), (11.0, 7.0, 4.4))
-    _sculpt("rock_overhang", _rock_solid(
-        [((0.0, -2.5, -0.6), (8.5, 8.0, 2.6)), ((0.0, 4.0, -4.0), (8.0, 5.5, 6.0)),
-         ((-4.5, -5.5, -0.8), (3.6, 3.6, 2.0))],
-        [under], seed=17, top=1.5),
-        (-12, -13, -11), (12, 10, 3), rock,
-        shade=lambda x, y, z: 1.0 - 0.7 * np.clip(_ellipsoid(x, y, z, under[0], (12.0, 8.0, 5.4)) / 1.5, 0, 1),
-        faces=3500, location=(120, 0, 0))
+    # stump: a stack worn down almost to the waterline, washed over in heavy seas
+    _sculpt("rock_stump", _rock_solid(
+        [((0.0, 0.0, -1.0), (6.0, 4.6, 4.6)), ((-3.6, 1.6, -1.5), (3.4, 3.0, 4.0)),
+         ((3.8, -1.0, -2.0), (3.0, 3.4, 3.4)), ((0.6, 0.4, 1.8), (2.6, 2.2, 2.6))], [], seed=13),
+        (-10, -8, -7), (10, 8, 7), rock, faces=2200, location=(80, 0, 0))
     try:
         export("cliffs", export_vertex_color="ACTIVE", export_active_vertex_color_when_no_material=True)
     except TypeError:

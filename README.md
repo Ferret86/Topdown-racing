@@ -89,11 +89,16 @@ Memory and frame cost therefore stay the same however large the map becomes.
 
 ![Rock coast](docs/screenshot_rock_coast.png)
 
-- Arches, sea caves, overhangs and stacks cannot exist in a heightfield. They are sculpted
-  in Blender (`build_cliffs()` in `tools/build_assets.py`: a solid defined by blobs of rock
-  minus hollows, meshed and reduced to low poly) and placed by the world generator, which
-  scans the coast for fitting spots. They share the terrain's rock shader
-  (`shaders/rock.gdshaderinc`).
+- Arches and stacks cannot exist in a heightfield. They are sculpted in Blender
+  (`build_cliffs()` in `tools/build_assets.py`: a solid defined by blobs of rock minus
+  hollows, meshed and reduced to low poly) and placed by the world generator in the order
+  a coast really falls apart: an arch through the tip of a headland, a stack beyond it, a
+  worn-down stump beyond that. Arches are only built on headlands pointing east or west,
+  where the camera can see through them.
+- Terrain cliffs, formations and loose boulders all use the same stone
+  (`shaders/rock.gdshaderinc`: bedding, joints, wetness at the waterline, heath on flat
+  tops). Fog, sky and sunlight shift from the hazy desert to clear sea air along the way
+  (`_update_mood` in `scripts/world.gd`).
 
 ![Sea arch](docs/screenshot_rock_arch.png)
 - When exporting the game, add `*.bin` to the export preset's non-resource include filter,

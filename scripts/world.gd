@@ -2,7 +2,7 @@ extends Node3D
 ## Builds the desert coast from assets/world/world.json (see tools/build_world.py):
 ## terrain, sea, lighting, props and the race route.
 
-const WATER_PLANE_Y := 0.22
+const WATER_CELL := 1.5  ## sea mesh resolution in metres
 const DEEP_WATER_Y := -1.3
 
 var size := 1024.0
@@ -213,30 +213,58 @@ func _build_terrain() -> void:
 
 
 func _build_water() -> void:
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(3000.0, 3000.0)
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/water.gdshader")
 	mat.set_shader_parameter("height_tex", _height_tex)
 	mat.set_shader_parameter("noise_tex", _noise_tex)
+	mat.set_shader_parameter("normal_a", _make_noise(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.02, true))
+	mat.set_shader_parameter("normal_b", _make_noise(FastNoiseLite.TYPE_PERLIN, 0.035, true))
+	var foam := _make_noise(FastNoiseLite.TYPE_CELLULAR, 0.035, false)
+	(foam.noise as FastNoiseLite).cellular_return_type = FastNoiseLite.RETURN_DISTANCE2_SUB
+	(foam.noise as FastNoiseLite).fractal_octaves = 2
+	mat.set_shader_parameter("foam_tex", foam)
 	mat.set_shader_parameter("world_size", size)
 	mat.set_shader_parameter("samples", float(samples))
+
+	# finely tessellated strip along the coast: this is where the waves have geometry
+	var south := -size * 0.5
+	for i in samples * samples:
+		if heights[i] < 0.6:
+			south = maxf(south, -size * 0.5 + float(i / samples) * cell)
+	south += 6.0
+	var depth := south + size * 0.5
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(size, depth)
+	plane.subdivide_width = int(size / WATER_CELL)
+	plane.subdivide_depth = int(depth / WATER_CELL)
 	var mi := MeshInstance3D.new()
 	mi.name = "Sea"
 	mi.mesh = plane
 	mi.material_override = mat
-	mi.position = Vector3(0.0, WATER_PLANE_Y, -1000.0 + 300.0)
+	mi.position = Vector3(0.0, 0.0, -size * 0.5 + depth * 0.5)
+	mi.custom_aabb = AABB(Vector3(-size * 0.5, -2.0, -depth * 0.5), Vector3(size, 4.0, depth))
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
-	# opaque sea floor beyond the heightfield so the horizon never shows the void
+
+	# flat open sea beyond the heightfield
+	var far_mat: ShaderMaterial = mat.duplicate()
+	far_mat.set_shader_parameter("wave_scale", 0.0)
+	var far_plane := PlaneMesh.new()
+	far_plane.size = Vector2(4000.0, 2000.0)
+	var far := MeshInstance3D.new()
+	far.name = "OpenSea"
+	far.mesh = far_plane
+	far.material_override = far_mat
+	far.position = Vector3(0.0, 0.0, -size * 0.5 - 1000.0)
+	far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(far)
+	# opaque sea floor out there so the horizon never shows the void
 	var floor_mat := StandardMaterial3D.new()
-	floor_mat.albedo_color = Color(0.07, 0.30, 0.42)
-	var floor_plane := PlaneMesh.new()
-	floor_plane.size = Vector2(3000.0, 1000.0)
+	floor_mat.albedo_color = Color(0.45, 0.40, 0.30)
 	var fl := MeshInstance3D.new()
-	fl.mesh = floor_plane
+	fl.mesh = far_plane
 	fl.material_override = floor_mat
-	fl.position = Vector3(0.0, -9.0, -size * 0.5 - 495.0)
+	fl.position = Vector3(0.0, float(heights[samples / 2]), -size * 0.5 - 1000.0)
 	add_child(fl)
 
 

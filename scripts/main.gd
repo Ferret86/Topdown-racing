@@ -81,6 +81,14 @@ func _ready() -> void:
 		elif arg.begins_with("--menu-shot="):
 			_shot_dir = arg.trim_prefix("--menu-shot=")
 			_shots = [1.5]
+		elif arg.begins_with("--view="):  # x,y,z,target_x,target_y,target_z : fixed camera
+			var v := arg.trim_prefix("--view=").split_floats(",")
+			var fixed := Camera3D.new()
+			fixed.fov = 34.0
+			fixed.far = 1500.0
+			add_child(fixed)
+			fixed.look_at_from_position(Vector3(v[0], v[1], v[2]), Vector3(v[3], v[4], v[5]), Vector3.UP)
+			fixed.make_current()
 	if _autopilot:
 		car.player_controlled = false
 		_start_countdown()

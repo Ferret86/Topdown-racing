@@ -1,12 +1,10 @@
 shader_type spatial;
 // Dune terrain: a flat grid displaced by the world heightfield.
 
-uniform sampler2D height_tex : filter_linear, repeat_disable;
+#include "res://shaders/coast.gdshaderinc"
+
 uniform sampler2D road_tex : filter_linear, repeat_disable;
-uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 uniform sampler2D ripple_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform float world_size = 1024.0;
-uniform float samples = 513.0;
 uniform vec3 sand_light : source_color = vec3(0.90, 0.78, 0.57);
 uniform vec3 sand_dark : source_color = vec3(0.80, 0.66, 0.45);
 uniform vec3 sand_wet : source_color = vec3(0.58, 0.45, 0.30);
@@ -15,12 +13,8 @@ uniform float ripple_strength = 0.32;
 
 varying vec3 wpos;
 
-vec2 huv(vec2 xz) {
-	return (xz / world_size + 0.5) * ((samples - 1.0) / samples) + 0.5 / samples;
-}
-
 float height_at(vec2 xz) {
-	return textureLod(height_tex, huv(xz), 0.0).r;
+	return terrain_height(xz);
 }
 
 void vertex() {
@@ -46,18 +40,36 @@ void fragment() {
 	road *= smoothstep(0.15, 0.55, n_mid + road * 0.45);
 	col = mix(col, road_tint * (0.94 + 0.08 * n_hi), road * 0.5);
 
-	// damp band above the waterline, soaked sand where the surf reaches
-	float damp = 1.0 - smoothstep(0.25, 0.85 + 0.25 * n_mid, wpos.y);
-	float soaked = 1.0 - smoothstep(0.10, 0.32, wpos.y);
-	col = mix(col, sand_wet, damp * 0.75);
-	col = mix(col, sand_wet * 0.82, soaked);
+	// --- beach: damp band, freshly wetted sheen, submerged sand with caustics
+	float damp = 1.0 - smoothstep(0.30, 0.80 + 0.30 * n_mid, wpos.y);
+	float lvl = swash_level(wpos.xz, TIME);
+	// highest point the water reached in the last few seconds: still glistening
+	float recent = max(max(lvl, swash_level(wpos.xz, TIME - 1.0)),
+			max(swash_level(wpos.xz, TIME - 2.0), swash_level(wpos.xz, TIME - 3.2) - 0.02));
+	float sheen = 1.0 - smoothstep(0.0, 0.07, wpos.y - recent);
+	float soaked = max(sheen, 1.0 - smoothstep(0.02, 0.26, wpos.y));
+	col = mix(col, sand_wet, damp * 0.7);
+	col = mix(col, sand_wet * 0.80, soaked);
+	// foam residue left at the top of each run-up
+	float residue = (1.0 - smoothstep(0.0, 0.035, abs(wpos.y - recent - 0.01))) * smoothstep(0.45, 0.7, n_hi);
+	col = mix(col, vec3(0.93, 0.90, 0.84), residue * 0.35 * (1.0 - smoothstep(0.0, 0.03, lvl - wpos.y)));
+
+	float under = MEAN_SEA_LEVEL - wpos.y;
+	float c1 = texture(noise_tex, wpos.xz / 6.5 + TIME * vec2(0.035, 0.02)).r;
+	float c2 = texture(noise_tex, wpos.zx / 8.5 - TIME * vec2(0.025, 0.033)).r;
+	float caustic = pow(clamp(1.0 - abs(c1 - c2) * 5.0, 0.0, 1.0), 5.0);
+	col += vec3(0.50, 0.46, 0.34) * caustic * smoothstep(0.05, 0.5, under) * exp(-max(under, 0.0) * 0.35);
+	// sand ripples on the sea bed
+	float bed = smoothstep(0.1, 0.8, under);
+	col *= 1.0 - 0.10 * bed * sin(wpos.z * 2.2 + wpos.x * 0.6 + n_mid * 9.0);
 
 	ALBEDO = col;
-	ROUGHNESS = mix(0.95, 0.30, soaked);
-	SPECULAR = mix(0.15, 0.6, soaked);
+	ROUGHNESS = mix(0.95, 0.16, sheen);
+	ROUGHNESS = mix(ROUGHNESS, 0.45, (1.0 - sheen) * soaked);
+	SPECULAR = mix(0.15, 0.7, soaked);
 
 	// wind ripples, elongated across the prevailing wind
 	vec2 ruv = mat2(vec2(0.906, 0.423), vec2(-0.423, 0.906)) * wpos.xz;
 	NORMAL_MAP = texture(ripple_normal, ruv * vec2(0.14, 0.045)).rgb;
-	NORMAL_MAP_DEPTH = ripple_strength * (1.0 - damp) * (1.0 - road * 0.6);
+	NORMAL_MAP_DEPTH = ripple_strength * (1.0 - max(damp, soaked)) * (1.0 - road * 0.6);
 }

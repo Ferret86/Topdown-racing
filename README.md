@@ -59,4 +59,5 @@ overwrites both.
 ```sh
 godot -- --autopilot            # the car drives itself around the route
 godot -- --shots=/some/dir      # autopilot + timed screenshots, then quit
+godot -- --view=x,y,z,tx,ty,tz  # fixed camera at x,y,z looking at tx,ty,tz
 ```

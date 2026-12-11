@@ -88,6 +88,14 @@ Memory and frame cost therefore stay the same however large the map becomes.
   The desert turns into heath over about a kilometre.
 
 ![Rock coast](docs/screenshot_rock_coast.png)
+
+- Arches, sea caves, overhangs and stacks cannot exist in a heightfield. They are sculpted
+  in Blender (`build_cliffs()` in `tools/build_assets.py`: a solid defined by blobs of rock
+  minus hollows, meshed and reduced to low poly) and placed by the world generator, which
+  scans the coast for fitting spots. They share the terrain's rock shader
+  (`shaders/rock.gdshaderinc`).
+
+![Sea arch](docs/screenshot_rock_arch.png)
 - When exporting the game, add `*.bin` to the export preset's non-resource include filter,
   otherwise `tiles.bin` is left out of the build.
 

@@ -64,6 +64,10 @@ var _pole_shape: CylinderShape3D
 var _wire_mat: StandardMaterial3D
 var _place_meshes := {}
 var _place_shapes := {}
+var _cliff_meshes := {}
+var _cliff_shapes := {}
+var _cliff_mat: ShaderMaterial
+var _cliffs: Array = []              # modelled rock formations: [model, x, y, z, yaw, scale]
 var _terrain_physics: PhysicsMaterial
 var _beacons: Array[MeshInstance3D] = []
 
@@ -430,6 +434,8 @@ func _spawn_tile(key: Vector2i, d: Dictionary) -> void:
 		_spawn_poles(root, feats["poles"])
 	for index in feats.get("places", []):
 		_spawn_place(root, index)
+	for index in feats.get("cliffs", []):
+		_spawn_cliff(root, index)
 
 
 func _add_multimesh(parent: Node, mesh: Mesh, buffer: PackedFloat32Array, material: Material = null) -> void:
@@ -534,6 +540,14 @@ func _setup_terrain() -> void:
 	(cracks.noise as FastNoiseLite).cellular_return_type = FastNoiseLite.RETURN_DISTANCE2_SUB
 	(cracks.noise as FastNoiseLite).fractal_octaves = 1
 	_sand_mat.set_shader_parameter("crack_tex", cracks)
+	_cliff_mat = ShaderMaterial.new()
+	_cliff_mat.shader = load("res://shaders/rock.gdshader")
+	_cliff_mat.set_shader_parameter("noise_tex", _noise_tex)
+	_cliff_mat.set_shader_parameter("crack_tex", cracks)
+	_cliff_meshes = _meshes_from("res://assets/models/cliffs.glb")
+	_cliffs = _data.get("cliffs", [])
+	for i in _cliffs.size():
+		_feature(Vector3(_cliffs[i][1], 0.0, _cliffs[i][3]), "cliffs", i)
 	_sand_mat.set_shader_parameter("tile_cell", cell)
 	_sand_mat.set_shader_parameter("tile_samples", float(_n))
 	_terrain_physics = PhysicsMaterial.new()
@@ -672,6 +686,25 @@ func _setup_places() -> void:
 		places.append({"id": p["id"], "model": "place_" + String(p["model"]), "name": p["name"],
 				"pos": pos, "yaw": float(p["yaw"])})
 		_feature(pos, "places", places.size() - 1)
+
+
+## Arches, sea caves, overhangs and needles sculpted in Blender (tools/build_assets.py).
+func _spawn_cliff(root: Node3D, index: int) -> void:
+	var c: Array = _cliffs[index]
+	var model: String = c[0]
+	var mesh: Mesh = _cliff_meshes[model]
+	if not _cliff_shapes.has(model):
+		_cliff_shapes[model] = mesh.create_trimesh_shape()
+	var body := StaticBody3D.new()
+	body.transform = Transform3D(Basis(Vector3.UP, c[4]).scaled(Vector3.ONE * float(c[5])), Vector3(c[1], c[2], c[3]))
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = _cliff_mat
+	body.add_child(mi)
+	var cs := CollisionShape3D.new()
+	cs.shape = _cliff_shapes[model]
+	body.add_child(cs)
+	root.add_child(body)
 
 
 func _spawn_place(root: Node3D, index: int) -> void:

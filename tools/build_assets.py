@@ -15,6 +15,7 @@ import random
 
 import bpy  # must be imported before bmesh/mathutils when using the pip module
 import bmesh
+import numpy as np
 from mathutils import Matrix, Vector
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -166,12 +167,12 @@ class Builder:
         return obj
 
 
-def export(name):
+def export(name, **options):
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(BLENDS, name + ".blend"))
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.export_scene.gltf(filepath=os.path.join(MODELS, name + ".glb"),
                               export_format="GLB", use_selection=True,
-                              export_apply=True, export_yup=True)
+                              export_apply=True, export_yup=True, **options)
     print("exported", name)
 
 
@@ -942,6 +943,164 @@ def build_cargo():
     export("cargo")
 
 
+# ------------------------------------------------------- rock formations ---
+# Arches, caves and overhangs cannot exist in a heightfield, so they are sculpted here:
+# a formation is a solid defined by a field (blobs of rock minus hollows, roughened by
+# noise), turned into a mesh, relaxed and reduced to a low-poly surface.
+def _noise3(x, y, z, scale, seed):
+    lat = np.random.default_rng(seed).random((32, 32, 32))
+    fx, fy, fz = x / scale, y / scale, z / scale
+    ix, iy, iz = np.floor(fx).astype(int), np.floor(fy).astype(int), np.floor(fz).astype(int)
+    tx, ty, tz = fx - ix, fy - iy, fz - iz
+    tx, ty, tz = tx * tx * (3 - 2 * tx), ty * ty * (3 - 2 * ty), tz * tz * (3 - 2 * tz)
+
+    def g(a, b, c):
+        return lat[(ix + a) & 31, (iy + b) & 31, (iz + c) & 31]
+    x00 = g(0, 0, 0) * (1 - tx) + g(1, 0, 0) * tx
+    x10 = g(0, 1, 0) * (1 - tx) + g(1, 1, 0) * tx
+    x01 = g(0, 0, 1) * (1 - tx) + g(1, 0, 1) * tx
+    x11 = g(0, 1, 1) * (1 - tx) + g(1, 1, 1) * tx
+    return (x00 * (1 - ty) + x10 * ty) * (1 - tz) + (x01 * (1 - ty) + x11 * ty) * tz
+
+
+def _ellipsoid(x, y, z, centre, radii):
+    """Rough signed distance in metres, positive inside."""
+    q = np.sqrt(((x - centre[0]) / radii[0]) ** 2 + ((y - centre[1]) / radii[1]) ** 2
+                + ((z - centre[2]) / radii[2]) ** 2)
+    return (1.0 - q) * min(radii)
+
+
+def _rock_solid(blobs, hollows, seed, top=None):
+    def field(x, y, z):
+        d = np.full(np.shape(x), -1e9)
+        for centre, radii in blobs:
+            d = np.maximum(d, _ellipsoid(x, y, z, centre, radii))
+        # weathering: broad bulges, ribs that follow the bedding, small breaks
+        d = d + 2.4 * (_noise3(x, y, z, 6.5, seed) - 0.5)
+        d = d + 1.3 * (0.5 - np.abs(_noise3(x, y, z * 2.2, 3.2, seed + 1) - 0.5) * 2.0)
+        d = d + 0.7 * (_noise3(x, y, z, 1.4, seed + 2) - 0.5)
+        for centre, radii in hollows:
+            d = np.minimum(d, -_ellipsoid(x, y, z, centre, radii)
+                           + 0.9 * (_noise3(x, y, z, 2.6, seed + 3) - 0.5))
+        if top is not None:   # flat, walkable top
+            d = np.minimum(d, top - z + 0.5 * (_noise3(x, y, z, 5.0, seed + 4) - 0.5))
+        return d
+    return field
+
+
+def _sculpt(name, field, lo, hi, material, shade=None, voxel=0.5, faces=1700, location=(0, 0, 0)):
+    xs = np.arange(lo[0], hi[0], voxel) + voxel / 2
+    ys = np.arange(lo[1], hi[1], voxel) + voxel / 2
+    zs = np.arange(lo[2], hi[2], voxel) + voxel / 2
+    X, Y, Z = np.meshgrid(xs, ys, zs, indexing="ij")
+    solid = np.pad(field(X, Y, Z) > 0.0, 1)
+    index = {}
+    verts = []
+    quads = []
+
+    def vert(i, j, k):
+        key = (i, j, k)
+        if key not in index:
+            index[key] = len(verts)
+            verts.append((lo[0] + (i - 1) * voxel, lo[1] + (j - 1) * voxel, lo[2] + (k - 1) * voxel))
+        return index[key]
+
+    corners = {   # face of a voxel towards each neighbour, counter-clockwise from outside
+        (1, 0, 0): [(1, 0, 0), (1, 1, 0), (1, 1, 1), (1, 0, 1)],
+        (-1, 0, 0): [(0, 0, 0), (0, 0, 1), (0, 1, 1), (0, 1, 0)],
+        (0, 1, 0): [(0, 1, 0), (0, 1, 1), (1, 1, 1), (1, 1, 0)],
+        (0, -1, 0): [(0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1)],
+        (0, 0, 1): [(0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)],
+        (0, 0, -1): [(0, 0, 0), (0, 1, 0), (1, 1, 0), (1, 0, 0)],
+    }
+    for (a, b, c), ring in corners.items():
+        neighbour = np.roll(solid, (-a, -b, -c), axis=(0, 1, 2))
+        for i, j, k in np.argwhere(solid & ~neighbour):
+            quads.append([vert(i + u, j + v, k + w) for u, v, w in ring])
+
+    bm = bmesh.new()
+    bverts = [bm.verts.new(v) for v in verts]
+    for q in quads:
+        try:
+            bm.faces.new([bverts[i] for i in q])
+        except ValueError:
+            pass
+    for _ in range(10):   # relax the voxel steps into a continuous surface
+        bmesh.ops.smooth_vert(bm, verts=bm.verts, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    # vertex colour: how much daylight reaches the rock (dark inside caves and under arches)
+    co = np.array([v.co[:] for v in mesh.vertices])
+    light = np.ones(len(co)) if shade is None else np.clip(shade(co[:, 0], co[:, 1], co[:, 2]), 0.0, 1.0)
+    attr = mesh.color_attributes.new("Col", "FLOAT_COLOR", "POINT")
+    for i, value in enumerate(light):
+        attr.data[i].color = (value, value, value, 1.0)
+    mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
+    mesh.materials.append(material)
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = location
+    bpy.context.scene.collection.objects.link(obj)
+    dec = obj.modifiers.new("lowpoly", "DECIMATE")
+    dec.ratio = min(1.0, faces / (len(mesh.polygons) * 2.0))
+    obj.modifiers.new("tris", "TRIANGULATE")
+    print(f"  {name}: {len(mesh.polygons)} voxel faces -> about {faces} triangles")
+    return obj
+
+
+def build_cliffs():
+    """Rock formations for the cliff coast. Front (the open, seaward side) is -Y; the origin
+    sits at sea level for arch, needle and cave, and at the cliff top for the overhang."""
+    reset()
+    rock = mat("cliff_rock", (0.45, 0.45, 0.46), rough=0.9)
+
+    # sea arch: a fin of rock with the sea broken through it
+    hole = ((0.0, 0.0, -1.0), (6.6, 12.0, 8.2))
+    _sculpt("rock_arch", _rock_solid(
+        [((0.0, 0.0, 2.0), (14.0, 4.6, 12.5)), ((-10.5, 0.8, 0.0), (5.0, 5.2, 8.5)),
+         ((10.0, -0.8, -1.0), (4.6, 4.8, 7.0)), ((2.0, 0.5, 11.0), (8.0, 3.6, 3.2))],
+        [hole], seed=3),
+        (-18, -8, -7), (18, 8, 17), rock,
+        shade=lambda x, y, z: 1.0 - 0.6 * np.clip(_ellipsoid(x, y, z, hole[0], (8.0, 5.0, 9.6)) / 2.0, 0, 1),
+        location=(0, 0, 0))
+
+    # stack: a leaning, splintered tooth of rock with a smaller one at its side
+    _sculpt("rock_needle", _rock_solid(
+        [((0.0, 0.0, -1.0), (6.2, 4.6, 5.5)), ((0.8, 0.3, 4.5), (3.6, 2.8, 5.5)),
+         ((2.0, 0.6, 9.5), (2.0, 1.7, 4.6)), ((3.0, 0.8, 13.0), (0.9, 0.8, 2.6)),
+         ((-4.2, 1.2, 1.5), (2.2, 2.0, 5.2)), ((-5.0, 1.5, 5.5), (0.9, 0.9, 2.2)),
+         ((3.5, -2.5, 0.0), (2.6, 2.2, 2.8))], [], seed=7),
+        (-10, -8, -7), (10, 8, 18), rock, faces=1000, location=(40, 0, 0))
+
+    # sea cave: a buttress with a vault running back into the dark
+    vault = ((0.0, -3.0, -0.5), (4.6, 10.0, 5.6))
+    _sculpt("rock_cave", _rock_solid(
+        [((0.0, 3.0, 1.0), (11.5, 8.5, 10.5)), ((-7.0, 1.0, -1.0), (5.5, 6.0, 7.0)),
+         ((7.5, 2.0, -1.0), (5.0, 6.0, 6.5))],
+        [vault, ((1.5, 3.5, 0.5), (2.6, 4.5, 3.2))], seed=11),
+        (-15, -8, -7), (15, 13, 13), rock,
+        shade=lambda x, y, z: 1.0 - 0.92 * np.clip(
+            (_ellipsoid(x, y, z, vault[0], (5.6, 11.0, 6.6)) > 0) * (y + 6.5) / 5.0, 0, 1),
+        location=(80, 0, 0))
+
+    # overhang: the brow of the cliff undercut by the weather, jutting out over the drop
+    under = ((0.0, -7.5, -5.2), (11.0, 7.0, 4.4))
+    _sculpt("rock_overhang", _rock_solid(
+        [((0.0, -2.5, -0.6), (8.5, 8.0, 2.6)), ((0.0, 4.0, -4.0), (8.0, 5.5, 6.0)),
+         ((-4.5, -5.5, -0.8), (3.6, 3.6, 2.0))],
+        [under], seed=17, top=1.5),
+        (-12, -13, -11), (12, 10, 3), rock,
+        shade=lambda x, y, z: 1.0 - 0.7 * np.clip(_ellipsoid(x, y, z, under[0], (12.0, 8.0, 5.4)) / 1.5, 0, 1),
+        faces=1100, location=(120, 0, 0))
+    try:
+        export("cliffs", export_vertex_color="ACTIVE", export_active_vertex_color_when_no_material=True)
+    except TypeError:
+        export("cliffs")
+
+
+
+
 if __name__ == "__main__":
     build_car()
     build_rocks()
@@ -950,3 +1109,4 @@ if __name__ == "__main__":
     build_markers()
     build_places()
     build_cargo()
+    build_cliffs()

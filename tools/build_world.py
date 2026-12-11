@@ -170,6 +170,7 @@ def rocky_height(X, Z):
         + 1.4 * (fbm(X, Z, 38.0, 92, 2) - 0.5)
     cove = smoothstep(0.60, 0.74, fbm(X, Z, 480.0, 87, 2))      # here the cliff relaxes into a ramp
     width = 9.0 + 14.0 * fbm(X, Z, 70.0, 106, 2) + 150.0 * cove
+    width = np.maximum(width, plateau / 1.7)   # tall cliffs lean back a little: no needle-thin faces
     t = np.clip(Sw / width, 0.0, 1.0)
     # steep to the very top, then a sharp edge: a cliff, not a hill
     face = 0.3 * t * t * (3 - 2 * t) + 0.7 * t ** 1.5
@@ -185,7 +186,7 @@ def rocky_height(X, Z):
     # skerries and sea stacks close to the shore
     # sea stacks: flat-topped pillars of the old shoreline, standing clear of the water
     field = fbm(X, Z, 58.0, 89, 3) + 0.035 * (spur - 0.6) + 0.02 * (nick - 0.6)
-    reef = smoothstep(0.615, 0.665, field) * smoothstep(-170.0, -30.0, Sw)
+    reef = smoothstep(0.60, 0.68, field) * smoothstep(-170.0, -30.0, Sw)
     low = smoothstep(0.53, 0.61, field) * smoothstep(-170.0, -30.0, Sw)   # skerries
     sea = sea + low * (6.0 + 4.0 * nick) + reef * (8.0 + 30.0 * fbm(X, Z, 140.0, 90, 2)) * (0.8 + 0.2 * spur)
     return np.where(Sw > 0, land, np.minimum(sea, 30.0))
@@ -345,6 +346,12 @@ def _pad_level(px, pz):
 PAD_LEVEL = [_pad_level(px, pz) for px, pz in PLACE_XZ]
 
 
+# Modelled rock formations (assets/models/cliffs.glb), placed after scanning the coast.
+# Entries: model, x, y, z, yaw, scale, feet [(local x, top height)]
+CLIFF_FEATURES = []
+CLIFF_FEET = {"rock_arch": [(-9.5, 1.4), (9.5, 1.4)], "rock_needle": [(0.0, 1.6)]}
+
+
 def terrain(X, Z):
     """Height, road mask and road distance for any grid of world coordinates."""
     dist = road_distance(X, Z)
@@ -354,6 +361,12 @@ def terrain(X, Z):
             continue
         w = 1.0 - smoothstep(PAD_RADIUS, PAD_RADIUS + 26.0, np.hypot(X - px, Z - pz))
         height = height * (1.0 - w) + h0 * w
+    for _model, fx, _fy, fz, yaw, scale, feet in CLIFF_FEATURES:   # rock under modelled formations
+        if abs(fx - X.mean()) > np.ptp(X) / 2 + 40.0 or abs(fz - Z.mean()) > np.ptp(Z) / 2 + 40.0:
+            continue
+        for lx, top in feet:   # a foot is a cone of rock breaking the surface, so surf forms around it
+            gx, gz = fx + math.cos(yaw) * lx * scale, fz - math.sin(yaw) * lx * scale
+            height = np.maximum(height, top - 0.85 * np.hypot(X - gx, Z - gz))
     road = 1.0 - smoothstep(3.5, ROAD_HALF_WIDTH + 2.5, dist)
     return height, road, dist, rocky_weight(X, Z)
 
@@ -382,6 +395,80 @@ def with_height(pts):
                 for (x, z), y in zip(part, ys)]
     return out
 
+
+# ----------------------------------------------------- rock formations ---
+def _dilate(mask, cells):
+    out = mask.copy()
+    for _ in range(cells):
+        out = out | np.roll(out, 1, 0) | np.roll(out, -1, 0) | np.roll(out, 1, 1) | np.roll(out, -1, 1)
+    return out
+
+
+def find_cliff_features():
+    """Scans the rock coast for spots that suit arches, needles, sea caves and overhangs.
+    The camera looks north, so caves are only put on faces it can see into."""
+    step = 6.0
+    xs = np.arange(2950.0, MAX_X - 150.0, step)
+    zs = np.arange(MIN_Z + 90.0, 320.0, step)
+    X, Z = np.meshgrid(xs, zs)
+    H = np.vstack([terrain(X[r:r + 16], Z[r:r + 16])[0] for r in range(0, len(zs), 16)])
+    R = rocky_weight(X, Z)
+    D = np.vstack([road_distance(X[r:r + 16], Z[r:r + 16]) for r in range(0, len(zs), 16)])
+    blur = sum(np.roll(np.roll(H, a, 0), b, 1) for a in (-2, -1, 0, 1, 2) for b in (-2, -1, 0, 1, 2)) / 25.0
+    gz, gx = np.gradient(blur, step)
+    steep = np.hypot(gx, gz)
+    dx, dz = -gx / (steep + 1e-6), -gz / (steep + 1e-6)     # downhill direction
+    land = H > 3.0
+    clear = (R > 0.85) & (D > 30.0)
+    for qx, qz in PLACE_XZ:
+        clear &= np.hypot(X - qx, Z - qz) > 70.0
+    frng = np.random.default_rng(SEED + 5)
+    found = []
+
+    def pick(mask, spacing, limit, make):
+        cand = np.argwhere(mask)
+        frng.shuffle(cand)
+        chosen = []
+        for iz, ix in cand:
+            p = (X[iz, ix], Z[iz, ix])
+            if all(math.hypot(p[0] - q[0], p[1] - q[1]) > s for q, s in chosen) and \
+               all(math.hypot(p[0] - f[1], p[1] - f[3]) > 45.0 for f in found):
+                chosen.append((p, spacing))
+                found.append(make(iz, ix))
+                if len(chosen) >= limit:
+                    break
+
+    def below(iz, ix, metres):   # height further down the slope
+        jz = np.clip(iz + int(round(dz[iz, ix] * metres / step)), 0, H.shape[0] - 1)
+        jx = np.clip(ix + int(round(dx[iz, ix] * metres / step)), 0, H.shape[1] - 1)
+        return H[jz, jx]
+
+    inner = np.zeros_like(land)
+    inner[4:-4, 4:-4] = True
+    offshore = (H < -3.5) & _dilate(land, 12) & ~_dilate(land, 5) & clear & inner
+    pick(offshore, 330.0, 7, lambda iz, ix: ["rock_arch", X[iz, ix], 0.0, Z[iz, ix],
+                                              frng.uniform(-0.5, 0.5), frng.uniform(0.85, 1.2)])
+    pick(offshore, 150.0, 22, lambda iz, ix: ["rock_needle", X[iz, ix], 0.0, Z[iz, ix],
+                                               frng.uniform(0, math.tau), frng.uniform(0.7, 1.35)])
+    # sea caves: at the foot of a cliff that faces south, east or west
+    foot = (H > 0.3) & (H < 4.0) & (steep > 0.75) & ((dz > 0.25) | (np.abs(dx) > 0.9)) & clear & inner
+    pick(foot, 170.0, 16, lambda iz, ix: ["rock_cave", X[iz, ix] + 4.0 * dx[iz, ix], 0.0,
+                                           Z[iz, ix] + 4.0 * dz[iz, ix],
+                                           math.atan2(dx[iz, ix], dz[iz, ix]), frng.uniform(1.0, 1.4)])
+    # overhangs: on the brow, where the ground falls away within a few metres
+    brow = np.zeros_like(land)
+    for iz, ix in np.argwhere((H > 14.0) & (steep > 0.2) & (steep < 1.2) & clear & inner):
+        # a real sea cliff: the water is right below
+        brow[iz, ix] = (H[iz, ix] - below(iz, ix, 12.0) > 7.0 and below(iz, ix, 30.0) < 1.5
+                        and abs(H[iz, ix] - blur[iz, ix]) < 3.0)
+    pick(brow, 120.0, 40, lambda iz, ix: ["rock_overhang", X[iz, ix] + 4.0 * dx[iz, ix], H[iz, ix] - 1.5,
+                                           Z[iz, ix] + 4.0 * dz[iz, ix],
+                                           math.atan2(dx[iz, ix], dz[iz, ix]), frng.uniform(0.8, 1.3)])
+    return [[m, float(x), float(y), float(z), float(yaw), float(s), CLIFF_FEET.get(m, [])]
+            for m, x, y, z, yaw, s in found]
+
+
+CLIFF_FEATURES.extend(find_cliff_features())
 
 # ------------------------------------------------------------ route data ---
 route_pts = with_height(route)
@@ -527,6 +614,8 @@ world = {
                "points": [[round(float(x), 1), round(float(z), 1)] for x, z in pts[::4]]}
               for name, pts, length in roads],
     "poles": poles,
+    "cliffs": [[m, round(x, 2), round(y, 2), round(z, 2), round(yaw, 3), round(s, 3)]
+               for m, x, y, z, yaw, s, _feet in CLIFF_FEATURES],
     "places": [{"id": pid, "model": model, "name": name, "x": round(float(px), 2),
                 "z": round(float(pz), 2), "y": round(float(stored(np.array(h0))), 2),
                 "yaw": math.radians(yaw)}
@@ -544,6 +633,8 @@ print(f"world {TILES_X * TILE / 1000:.1f} x {TILES_Z * TILE / 1000:.1f} km, {len
 print(f"race route {route_len:.0f} m / {n_checkpoints} checkpoints, "
       f"roads {sum(l for _n, _p, l in roads) / 1000:.1f} km, {len(PLACE_DEFS)} places, "
       f"{n_rocks} rocks, {len(poles)} poles")
+print("rock formations:", ", ".join(f"{sum(1 for f in CLIFF_FEATURES if f[0] == m)} {m[5:]}"
+                                    for m in ("rock_arch", "rock_needle", "rock_cave", "rock_overhang")))
 for name, pts, _length in roads:   # sanity check: no road may dip into the sea or run down a cliff
     ys = np.array([p[1] for p in with_height(pts)])
     steep = np.abs(np.diff(ys)).max() / 2.0

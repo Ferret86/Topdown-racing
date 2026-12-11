@@ -322,15 +322,15 @@ func _decode_tile(key: Vector2i, full: bool) -> Dictionary:
 	d["lo"] = lo
 	d["hi"] = hi
 	d["height_img"] = Image.create_from_data(_n, _n, false, Image.FORMAT_RF, h.to_byte_array())
-	# ground mask: R = road, G = rock coast weight
-	d["mask_img"] = Image.create_from_data(_n, _n, false, Image.FORMAT_RG8, raw.slice(count * 2, count * 4))
+	# ground mask: R = road, G = rock coast weight, B = bare rock
+	d["mask_img"] = Image.create_from_data(_n, _n, false, Image.FORMAT_RGB8, raw.slice(count * 2, count * 5))
 	# collider: the tile without its margin
 	var inner := PackedFloat32Array()
 	var side := tile_cells + 1
 	for row in side:
 		inner.append_array(h.slice((row + 1) * _n + 1, (row + 1) * _n + 1 + side))
 	d["collider"] = inner
-	var o := count * 4
+	var o := count * 5
 	d["water"] = (raw[o] & 1) != 0
 	d["cliffs"] = (raw[o] & 2) != 0
 	var counts := [raw.decode_u32(o + 1), raw.decode_u32(o + 5), raw.decode_u32(o + 9), raw.decode_u32(o + 13)]
@@ -434,8 +434,14 @@ func _spawn_tile(key: Vector2i, d: Dictionary) -> void:
 		_spawn_poles(root, feats["poles"])
 	for index in feats.get("places", []):
 		_spawn_place(root, index)
-	for index in feats.get("cliffs", []):
-		_spawn_cliff(root, index)
+	if feats.has("cliffs"):
+		# formations read the terrain under them, so they can blend into it
+		var rock_mat: ShaderMaterial = _cliff_mat.duplicate()
+		rock_mat.set_shader_parameter("height_tex", height_tex)
+		rock_mat.set_shader_parameter("mask_tex", mask_tex)
+		rock_mat.set_shader_parameter("tile_origin", origin)
+		for index in feats["cliffs"]:
+			_spawn_cliff(root, index, rock_mat)
 
 
 func _add_multimesh(parent: Node, mesh: Mesh, buffer: PackedFloat32Array, material: Material = null) -> void:
@@ -544,6 +550,8 @@ func _setup_terrain() -> void:
 	_cliff_mat.shader = load("res://shaders/rock.gdshader")
 	_cliff_mat.set_shader_parameter("noise_tex", _noise_tex)
 	_cliff_mat.set_shader_parameter("crack_tex", cracks)
+	_cliff_mat.set_shader_parameter("tile_cell", cell)
+	_cliff_mat.set_shader_parameter("tile_samples", float(_n))
 	_cliff_meshes = _meshes_from("res://assets/models/cliffs.glb")
 	_cliffs = _data.get("cliffs", [])
 	for i in _cliffs.size():
@@ -578,7 +586,7 @@ func _setup_water() -> void:
 	var far_mat: ShaderMaterial = _water_mat.duplicate()
 	far_mat.set_shader_parameter("wave_scale", 0.0)
 	far_mat.set_shader_parameter("height_tex", ImageTexture.create_from_image(deep))
-	far_mat.set_shader_parameter("mask_tex", ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RG8)))
+	far_mat.set_shader_parameter("mask_tex", ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RGB8)))
 	var far_plane := PlaneMesh.new()
 	far_plane.size = Vector2(tiles_x * tile_size + 4000.0, 2000.0)
 	var mid_x := (min_x + max_x) * 0.5
@@ -689,7 +697,7 @@ func _setup_places() -> void:
 
 
 ## Arches, sea caves, overhangs and needles sculpted in Blender (tools/build_assets.py).
-func _spawn_cliff(root: Node3D, index: int) -> void:
+func _spawn_cliff(root: Node3D, index: int, material: ShaderMaterial) -> void:
 	var c: Array = _cliffs[index]
 	var model: String = c[0]
 	var mesh: Mesh = _cliff_meshes[model]
@@ -699,7 +707,7 @@ func _spawn_cliff(root: Node3D, index: int) -> void:
 	body.transform = Transform3D(Basis(Vector3.UP, c[4]).scaled(Vector3.ONE * float(c[5])), Vector3(c[1], c[2], c[3]))
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
-	mi.material_override = _cliff_mat
+	mi.material_override = material
 	body.add_child(mi)
 	var cs := CollisionShape3D.new()
 	cs.shape = _cliff_shapes[model]

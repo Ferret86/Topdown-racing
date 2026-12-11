@@ -349,7 +349,11 @@ PAD_LEVEL = [_pad_level(px, pz) for px, pz in PLACE_XZ]
 # Modelled rock formations (assets/models/cliffs.glb), placed after scanning the coast.
 # Entries: model, x, y, z, yaw, scale, feet [(local x, top height)]
 CLIFF_FEATURES = []
-CLIFF_FEET = {"rock_arch": [(-9.5, 1.4), (9.5, 1.4)], "rock_needle": [(0.0, 1.6)]}
+CLIFF_FEET = {"rock_arch": [(-9.5, 1.4), (9.5, 1.4)], "rock_needle": [(0.0, 1.6)],
+              "rock_cave": [(-10.5, 1.2), (10.5, 1.2)]}
+# bare rock in the ground around a formation, so it grows out of an outcrop: inner, outer radius
+CLIFF_APRON = {"rock_overhang": (9.0, 21.0), "rock_cave": (12.0, 24.0), "rock_arch": (15.0, 26.0),
+               "rock_needle": (6.0, 13.0)}
 
 
 def terrain(X, Z):
@@ -368,7 +372,14 @@ def terrain(X, Z):
             gx, gz = fx + math.cos(yaw) * lx * scale, fz - math.sin(yaw) * lx * scale
             height = np.maximum(height, top - 0.85 * np.hypot(X - gx, Z - gz))
     road = 1.0 - smoothstep(3.5, ROAD_HALF_WIDTH + 2.5, dist)
-    return height, road, dist, rocky_weight(X, Z)
+    apron = np.zeros_like(height)
+    for model, fx, _fy, fz, _yaw, scale, _feet in CLIFF_FEATURES:
+        if abs(fx - X.mean()) > np.ptp(X) / 2 + 40.0 or abs(fz - Z.mean()) > np.ptp(Z) / 2 + 40.0:
+            continue
+        r0, r1 = CLIFF_APRON[model]
+        d = np.hypot(X - fx, Z - fz) + 9.0 * (fbm(X, Z, 11.0, 111, 2) - 0.5)
+        apron = np.maximum(apron, 1.0 - smoothstep(r0 * scale, r1 * scale, d))
+    return height, road, dist, rocky_weight(X, Z), apron
 
 
 def quantize(h):
@@ -531,7 +542,7 @@ def build_tile(tx, tz):
     x0, z0 = MIN_X + tx * TILE, MIN_Z + tz * TILE
     ax = np.arange(-1, TILE_CELLS + 2) * CELL     # one sample of margin on every side
     X, Z = np.meshgrid(x0 + ax, z0 + ax)
-    h, road, dist, rocky = terrain(X, Z)
+    h, road, dist, rocky, apron = terrain(X, Z)
     q = quantize(h)
     hs = q.astype(np.float64) / 65535.0 * H_RANGE + H_MIN
     trng = np.random.default_rng([SEED, tx, tz])
@@ -562,8 +573,8 @@ def build_tile(tx, tz):
     has_cliffs = bool(((np.hypot(gx, gz) > 0.5) & (rocky > 0.04)).any())
     blob = b"".join([
         delta.tobytes(),
-        # ground mask, two interleaved channels: road, rock-coast weight
-        (np.stack([road, rocky], axis=-1) * 255).astype(np.uint8).tobytes(),
+        # ground mask, three interleaved channels: road, rock-coast weight, bare rock
+        (np.stack([road, rocky, apron], axis=-1) * 255).astype(np.uint8).tobytes(),
         struct.pack("<B4I", int(has_water) | (int(has_cliffs) << 1), len(rocks), len(pebbles), len(shrubs), len(boulders)),
         rocks.tobytes(), pebbles.tobytes(), shrubs.tobytes(), boulders.tobytes()])
     return blob, h, road[1:-1, 1:-1], rocks, rocky[1:-2:4, 1:-2:4]
@@ -594,7 +605,7 @@ print()
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 header_size = 16 + len(blobs) * 16
 with open(TILES, "wb") as f:
-    f.write(struct.pack("<4s3I", b"TDRW", 4, TILES_X, TILES_Z))
+    f.write(struct.pack("<4s3I", b"TDRW", 5, TILES_X, TILES_Z))
     offset = header_size
     for data, raw in blobs:
         f.write(struct.pack("<QII", offset, len(data), raw))

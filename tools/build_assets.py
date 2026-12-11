@@ -977,8 +977,8 @@ def _rock_solid(blobs, hollows, seed, top=None):
             d = np.maximum(d, _ellipsoid(x, y, z, centre, radii))
         # weathering: broad bulges, ribs that follow the bedding, small breaks
         d = d + 2.4 * (_noise3(x, y, z, 6.5, seed) - 0.5)
-        d = d + 1.3 * (0.5 - np.abs(_noise3(x, y, z * 2.2, 3.2, seed + 1) - 0.5) * 2.0)
-        d = d + 0.7 * (_noise3(x, y, z, 1.4, seed + 2) - 0.5)
+        d = d + 1.9 * (0.5 - np.abs(_noise3(x, y, z * 2.6, 3.4, seed + 1) - 0.5) * 2.0)
+        d = d + 1.0 * (0.5 - np.abs(_noise3(x, y, z * 1.6, 1.5, seed + 2) - 0.5) * 2.0)
         for centre, radii in hollows:
             d = np.minimum(d, -_ellipsoid(x, y, z, centre, radii)
                            + 0.9 * (_noise3(x, y, z, 2.6, seed + 3) - 0.5))
@@ -988,7 +988,7 @@ def _rock_solid(blobs, hollows, seed, top=None):
     return field
 
 
-def _sculpt(name, field, lo, hi, material, shade=None, voxel=0.5, faces=1700, location=(0, 0, 0)):
+def _sculpt(name, field, lo, hi, material, shade=None, voxel=0.4, faces=5000, location=(0, 0, 0)):
     xs = np.arange(lo[0], hi[0], voxel) + voxel / 2
     ys = np.arange(lo[1], hi[1], voxel) + voxel / 2
     zs = np.arange(lo[2], hi[2], voxel) + voxel / 2
@@ -1025,7 +1025,7 @@ def _sculpt(name, field, lo, hi, material, shade=None, voxel=0.5, faces=1700, lo
             bm.faces.new([bverts[i] for i in q])
         except ValueError:
             pass
-    for _ in range(10):   # relax the voxel steps into a continuous surface
+    for _ in range(6):   # relax the voxel steps into a continuous surface
         bmesh.ops.smooth_vert(bm, verts=bm.verts, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new(name)
@@ -1071,17 +1071,17 @@ def build_cliffs():
          ((2.0, 0.6, 9.5), (2.0, 1.7, 4.6)), ((3.0, 0.8, 13.0), (0.9, 0.8, 2.6)),
          ((-4.2, 1.2, 1.5), (2.2, 2.0, 5.2)), ((-5.0, 1.5, 5.5), (0.9, 0.9, 2.2)),
          ((3.5, -2.5, 0.0), (2.6, 2.2, 2.8))], [], seed=7),
-        (-10, -8, -7), (10, 8, 18), rock, faces=1000, location=(40, 0, 0))
+        (-10, -8, -7), (10, 8, 18), rock, faces=3000, location=(40, 0, 0))
 
     # sea cave: a buttress with a vault running back into the dark
-    vault = ((0.0, -3.0, -0.5), (4.6, 10.0, 5.6))
+    vault = ((0.0, -4.0, -0.5), (6.4, 12.0, 7.4))
     _sculpt("rock_cave", _rock_solid(
-        [((0.0, 3.0, 1.0), (11.5, 8.5, 10.5)), ((-7.0, 1.0, -1.0), (5.5, 6.0, 7.0)),
-         ((7.5, 2.0, -1.0), (5.0, 6.0, 6.5))],
-        [vault, ((1.5, 3.5, 0.5), (2.6, 4.5, 3.2))], seed=11),
-        (-15, -8, -7), (15, 13, 13), rock,
+        [((0.0, 3.0, 1.0), (14.0, 9.5, 13.0)), ((-9.5, 0.5, -1.0), (5.5, 6.5, 8.5)),
+         ((10.0, 1.5, -1.0), (5.0, 6.5, 7.5)), ((-3.0, 4.0, 10.0), (7.0, 6.0, 4.5))],
+        [vault, ((2.0, 5.0, 0.5), (3.2, 5.5, 4.0))], seed=11),
+        (-18, -9, -7), (18, 14, 17), rock,
         shade=lambda x, y, z: 1.0 - 0.92 * np.clip(
-            (_ellipsoid(x, y, z, vault[0], (5.6, 11.0, 6.6)) > 0) * (y + 6.5) / 5.0, 0, 1),
+            (_ellipsoid(x, y, z, vault[0], (7.6, 13.0, 8.6)) > 0) * (y + 8.0) / 5.0, 0, 1),
         location=(80, 0, 0))
 
     # overhang: the brow of the cliff undercut by the weather, jutting out over the drop
@@ -1092,7 +1092,7 @@ def build_cliffs():
         [under], seed=17, top=1.5),
         (-12, -13, -11), (12, 10, 3), rock,
         shade=lambda x, y, z: 1.0 - 0.7 * np.clip(_ellipsoid(x, y, z, under[0], (12.0, 8.0, 5.4)) / 1.5, 0, 1),
-        faces=1100, location=(120, 0, 0))
+        faces=3500, location=(120, 0, 0))
     try:
         export("cliffs", export_vertex_color="ACTIVE", export_active_vertex_color_when_no_material=True)
     except TypeError:

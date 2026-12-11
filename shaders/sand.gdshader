@@ -41,12 +41,7 @@ void vertex() {
 	float rk = textureLod(mask_tex, huv(xz), 0.0).g;
 	float face = (1.0 - smoothstep(0.50, 0.84, n.y)) * smoothstep(0.05, 0.30, rk);
 	if (face > 0.0) {
-		float big = textureLod(noise_tex, vec2(p.x + p.z * 0.6, p.y * 1.4) / 26.0, 0.0).r - 0.5;
-		float mid = textureLod(noise_tex, vec2(p.x * 0.7 - p.z, p.y * 1.9) / 8.0, 0.0).r - 0.5;
-		float fine = textureLod(noise_tex, vec2(p.z * 1.3 + p.x * 0.4, p.y * 2.3) / 2.6, 0.0).r - 0.5;
-		// ridged, so the rock breaks into ribs and clefts rather than soft waves
-		float d = (0.5 - abs(big)) * 4.2 + (0.5 - abs(mid)) * 1.7 + fine * 0.7 - 2.0;
-		p += n * d * face;
+		p += n * rock_relief(p) * face;
 	}
 	VERTEX += p - vec3(xz.x, VERTEX.y, xz.y);
 	wpos = p;
@@ -59,7 +54,7 @@ void fragment() {
 	vec3 col = mix(sand_dark, sand_light, clamp(n_low * 0.75 + n_mid * 0.35 + n_hi * 0.1 - 0.05, 0.0, 1.0));
 
 	// compacted racing line
-	vec2 mask = texture(mask_tex, huv(wpos.xz)).rg;
+	vec3 mask = texture(mask_tex, huv(wpos.xz)).rgb;
 	float road = mask.r * smoothstep(0.15, 0.55, n_mid + mask.r * 0.45);
 	col = mix(col, road_tint * (0.94 + 0.08 * n_hi), road * 0.5);
 
@@ -76,6 +71,9 @@ void fragment() {
 	float steep = 1.0 - smoothstep(0.80, 0.88, mix(up, facet_up, 0.35 * mask.g) + (n_hi - 0.5) * 0.08);
 	// bare, wave-washed rock along the shore
 	steep = max(steep, mask.g * (1.0 - smoothstep(0.9, 2.4, wpos.y + n_mid * 1.0)));
+	// outcrops: bare rock breaking through the turf around the big formations
+	float outcrop = smoothstep(0.36, 0.60, mask.b + (n_hi - 0.5) * 0.65 + (n_mid - 0.5) * 0.7);
+	steep = max(steep, outcrop);
 
 	vec3 rock = rock_albedo(wpos, facet_up, n_low, n_mid, n_hi);
 	vec3 coast_col = mix(heath, rock, steep);

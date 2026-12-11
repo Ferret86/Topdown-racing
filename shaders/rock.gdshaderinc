@@ -5,6 +5,16 @@ uniform sampler2D crack_tex : filter_linear_mipmap, repeat_enable;
 uniform vec3 rock_dark : source_color = vec3(0.27, 0.28, 0.31);
 uniform vec3 rock_light : source_color = vec3(0.60, 0.60, 0.59);
 
+// Relief of a rock face in metres along its normal: ribs, clefts and broken edges.
+// The same function shapes terrain cliffs and modelled formations.
+float rock_relief(vec3 p) {
+	float big = textureLod(noise_tex, vec2(p.x + p.z * 0.6, p.y * 1.4) / 26.0, 0.0).r - 0.5;
+	float mid = textureLod(noise_tex, vec2(p.x * 0.7 - p.z, p.y * 1.9) / 8.0, 0.0).r - 0.5;
+	float fine = textureLod(noise_tex, vec2(p.z * 1.3 + p.x * 0.4, p.y * 2.3) / 2.6, 0.0).r - 0.5;
+	// ridged, so the rock breaks into ribs and clefts rather than soft waves
+	return (0.5 - abs(big)) * 4.2 + (0.5 - abs(mid)) * 1.7 + fine * 0.7 - 2.0;
+}
+
 // facet_up: y of the surface normal; n_*: the includer's noise samples at three scales
 vec3 rock_albedo(vec3 wpos, float facet_up, float n_low, float n_mid, float n_hi) {
 	// bedding: hard-edged layers, each with its own tone, slightly tilted and faulted

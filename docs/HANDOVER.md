@@ -154,3 +154,28 @@ Danach im Wortlaut:
 - Move Dusty Creek to the dry west and rebuild it as a Texan prairie town
 - Build Dusty Creek, the town the career starts in
 - Insel mit 32 × 24 km, Felsküste überarbeitet (frühere Commits)
+
+## Vom Nutzer übermittelte Bilder
+
+Im ganzen Chat hat der Nutzer genau drei Bilder geschickt, alle in der ersten
+Nachricht ("Let's use blender and Godot to make a racing game look like this.").
+Es sind Handy-Screenshots eines Videos eines anderen Entwicklers
+(Bildunterschrift: "Песчаная карта с морем в моей игре" = "Sandkarte mit Meer in
+meinem Spiel").
+
+**Nur Vorlage für Aussehen und Stimmung.** Die Bilder zeigen ein fremdes Spiel:
+nichts daraus kopieren, nicht ins Spiel, nicht auf die Steam-Seite. Der Ordner
+`docs/reference/` gehört nicht zum Spiel-Export.
+
+| Bild | Was zu sehen ist |
+| --- | --- |
+| ![Vorlage 1](reference/user_image_1.jpg) | `reference/user_image_1.jpg` – Weißer Wagen driftet über einen Sandstrand, Blick schräg von oben. Staubfahne hinter dem Wagen, Reifenspuren im Sand, Schatten einer Palme, türkisfarbenes flaches Wasser mit Schaumkante, dahinter dunkleres tiefes Wasser mit Glitzern. |
+| ![Vorlage 2](reference/user_image_2.jpg) | `reference/user_image_2.jpg` – Derselbe Wagen an der Wasserkante. Deutliche, geschwungene Reifenspuren als Rillen im Sand, Schaumflecken am Ufer, weicher Übergang Sand → türkis → dunkelblau. |
+| ![Vorlage 3](reference/user_image_3.jpg) | `reference/user_image_3.jpg` – Wüste im Inland: Dünen mit weichem Licht und langen Schatten, kantige Low-Poly-Felsen, kleine dunkle Grasbüschel, Strommasten mit Leitungen, Staubfahne hinter dem Wagen. |
+
+Was daraus ins Spiel übernommen wurde (als Stil, nicht als Kopie): die schräge
+Kamera von oben, warmer Sand mit Reifenspuren und Staub, das Wasser mit
+Schaumkante und Farbverlauf, kantige Felsen, Büschel und Strommasten in der
+Wüste. Die spätere Kritik des Nutzers bezog sich auf diese Bilder: "Schau dir
+die Bilder noch einmal genau an. Die Oberflächen und die Texturen sollten
+zueinander passen."

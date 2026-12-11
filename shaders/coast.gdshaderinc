@@ -1,7 +1,8 @@
 // Shared by the sand and sea shaders so the waterline, wet sand and foam always agree.
 
 uniform sampler2D height_tex : filter_linear, repeat_disable;
-// per-tile ground mask: R = road, G = rock coast weight (0 desert .. 1 rock coast)
+// per-tile ground mask: R = road, G = rock coast weight (0 desert .. 1 rock coast),
+// B = bare rock, A = built-up land
 uniform sampler2D mask_tex : filter_linear, repeat_disable;
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 // the height texture covers one world tile plus one sample of margin on every side

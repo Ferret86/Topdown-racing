@@ -24,15 +24,25 @@ import numpy as np
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "assets", "world", "world.json")
 TILES = os.path.join(ROOT, "assets", "world", "tiles.bin")
+MAP = os.path.join(ROOT, "docs", "island_map.png")
 OVERVIEW = os.path.join(ROOT, "assets", "world", "overview.png")
 
 CELL = 2.0                 # metres per height sample
 TILE_CELLS = 128           # cells per tile side -> 256 m tiles
 TILE = TILE_CELLS * CELL
-TILES_X, TILES_Z = 28, 16  # 7168 m x 4096 m
-MIN_X, MIN_Z = -2048.0, -768.0   # the sea lies along the north edge
+TILES_X, TILES_Z = 128, 96  # 32768 m x 24576 m: one large island with sea all around
+# The generator works in the coordinates of the first region built, the north coast
+# (x east, z south, the race track around 0/0). The game wants its origin in the middle of
+# the island, where float precision is best, so everything written out is shifted by OX/OZ.
+OX, OZ = -1536.0, -10240.0
+MIN_X, MIN_Z = -TILES_X * TILE / 2 - OX, -TILES_Z * TILE / 2 - OZ
 MAX_X, MAX_Z = MIN_X + TILES_X * TILE, MIN_Z + TILES_Z * TILE
-H_MIN, H_RANGE = -24.0, 512.0    # heights are stored as 16 bit in this range
+ICX, ICZ = -OX, -OZ                # centre of the island
+# the hand-built north coast (desert coast, rock coast) covers this box
+LEG_MIN_X, LEG_MAX_X, LEG_MIN_Z, LEG_MAX_Z = -2048.0, 5120.0, -768.0, 3328.0
+H_UNIT = 1.0 / 128.0               # heights are stored in steps of this many metres
+SEA_FLOOR = -16.0
+PART_SIZE = 48 * 1024 * 1024       # the tile pack is split into files of at most this size
 ROAD_HALF_WIDTH = 7.0
 SEED = 7
 
@@ -152,7 +162,12 @@ route, route_len = catmull_rom(ctrl_world, step=2.0)
 # --------------------------------------------------------------- regions ---
 def rocky_weight(X, Z):
     """0 in the desert, 1 on the rock coast; the change takes about a kilometre."""
-    return smoothstep(2000.0, 3050.0, X + 360.0 * (fbm(X, Z, 520.0, 95, 2) - 0.5))
+    w = smoothstep(2000.0, 3050.0, X + 360.0 * (fbm(X, Z, 520.0, 95, 2) - 0.5))
+    if np.max(w) <= 0.0:
+        return w
+    # the heath ends a few kilometres inland and east of the cliffs
+    wide = wide_warp(X, Z)
+    return w * (1.0 - smoothstep(3000.0, 5200.0, Z - coast_z(X) + 0.5 * wide)) * (1.0 - smoothstep(5400.0, 6400.0, X + 0.3 * wide))
 
 
 def outcrops(X, Z):
@@ -195,6 +210,134 @@ def rocky_height(X, Z):
     low = smoothstep(0.53, 0.61, field) * smoothstep(-170.0, -30.0, Sw)   # skerries
     sea = sea + low * (6.0 + 4.0 * nick) + reef * (8.0 + 30.0 * fbm(X, Z, 140.0, 90, 2)) * (0.8 + 0.2 * spur)
     return np.where(Sw > 0, land, np.minimum(sea, 30.0))
+
+
+
+# ---------------------------------------------------------------- island ---
+ISLE_A, ISLE_BN, ISLE_BS = 14000.0, 11300.0, 10500.0   # half axes: east-west, to the north, to the south
+VOLCANO = (ICX - 9300.0, ICZ + 2200.0)
+
+
+def G(x, z):
+    """Game coordinates (origin in the middle of the island) -> generator coordinates."""
+    return (x - OX, z - OZ)
+
+
+def wide_warp(X, Z):
+    """Bends region borders so none of them runs straight for long (metres)."""
+    return 5200.0 * (fbm(X, Z, 7000.0, 237, 3) - 0.5) + 1500.0 * (fbm(X, Z, 2600.0, 231, 3) - 0.5)
+
+
+BAYS = []     # bays cut into the coast: x, z, radius, metres the shoreline is pushed back
+
+
+def isle_shore(X, Z):
+    """Roughly metres inland from the island's west, south and east coast (negative at sea)."""
+    S = Z - coast_z(X)
+    free = smoothstep(800.0, 4000.0, S)        # the north coast is shaped by coast_z alone
+    rho = np.hypot((X - ICX) / ISLE_A, (Z - ICZ) / np.where(Z < ICZ, ISLE_BN, ISLE_BS))
+    rho = rho * (1.0 + free * (0.18 * (fbm(X, Z, 6500.0, 201, 3) - 0.5) + 0.07 * (fbm(X, Z, 1900.0, 203, 3) - 0.5)
+                               + 0.012 * (fbm(X, Z, 450.0, 205, 3) - 0.5)))
+    e = (1.0 - rho) * 12000.0
+    for bx, bz, r, depth in BAYS:
+        e = e - depth * np.exp(-((X - bx) ** 2 + (Z - bz) ** 2) / (r * r))
+    return e
+
+
+def south_coast(gx_):
+    """Game z of the south coast at game x (before bays are cut)."""
+    lo, hi = 4000.0, 13000.0
+    for _ in range(30):
+        mid = (lo + hi) / 2
+        if float(isle_shore(np.array([[gx_ - OX]]), np.array([[mid - OZ]]))[0, 0]) > 0.0:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+# Planned settlements, in game coordinates. Those on the coast are placed a given distance
+# inland from the real shoreline. `flat` levels the ground to build on, `urban` paints it
+# as built-up land; rx/rz are the half sizes in metres.
+_port, _sands, _iron_z, _air_z = south_coast(1000), south_coast(6000), south_coast(-5400), south_coast(-8400)
+SITE_DEFS = [
+    # id, name, x, z, rx, rz, flat, urban
+    ("meridian", "MERIDIAN CITY", 500, _port - 3900, 2300, 1700, 1.0, 1.0),
+    ("port_solenne", "PORT SOLENNE", 1000, _port - 1150, 1300, 800, 0.0, 1.0),
+    ("golden_sands", "GOLDEN SANDS", 6000, _sands - 650, 2200, 450, 0.8, 0.7),
+    ("ironhaven", "IRONHAVEN DOCKS", -5400, _iron_z - 900, 1500, 700, 1.0, 1.0),
+    ("airport", "ISLAND AIRPORT", -8400, _air_z - 1500, 2300, 750, 1.0, 1.0),
+    ("dusty_creek", "DUSTY CREEK", 8500, 6300, 650, 550, 0.9, 0.6),
+    ("frostpine", "FROSTPINE", 5600, 2300, 380, 320, 0.9, 0.5),
+]
+SITES = [(sid, name) + G(x, z) + (rx, rz, flat, urban) for sid, name, x, z, rx, rz, flat, urban in SITE_DEFS]
+# hills that are placed by hand: x, z, radius, height (the slope above Port Solenne)
+HILLS = [G(1000, _port - 1900) + (1400.0, 190.0)]
+BAYS += [G(1000, _port) + (900.0, 1500.0), G(-5200, _iron_z + 100) + (700.0, 700.0),
+         G(-13200, -2500) + (1900.0, 2400.0)]
+
+
+def inland_dist(X, Z):
+    """Metres inland from the nearest coast of the island."""
+    return np.minimum(Z - coast_z(X), isle_shore(X, Z))
+
+
+def legacy_weight(X, Z, e):
+    """1 where the hand-built north coast defines the land, 0 where the island does."""
+    S = Z - coast_z(X)
+    return (smoothstep(-2900.0, -2200.0, X) * (1.0 - smoothstep(5200.0, 5900.0, X))
+            * (1.0 - smoothstep(2600.0, 3400.0, S)) * smoothstep(-900.0, -500.0, e))
+
+
+def site_weight(X, Z, site):
+    _sid, _name, sx, sz, rx, rz, _flat, _urban = site
+    return 1.0 - smoothstep(0.75, 1.25, np.hypot((X - sx) / rx, (Z - sz) / rz))
+
+
+def island_height(X, Z, e, road_w):
+    """Coarse shape of the island outside the north coast: lowlands, a mountain spine
+    running east-west, a volcano in the west."""
+    sea = SEA_FLOOR * np.clip(-e / 400.0, 0.0, 1.0) ** 0.8
+    low = 5.0 * np.tanh(e / 160.0) + smoothstep(150.0, 1500.0, e) * (9.0 + 14.0 * fbm(X, Z, 1800.0, 211, 3))
+    und = smoothstep(200.0, 900.0, e) * 9.0 * (fbm(X, Z, 420.0, 213, 3) - 0.5) * (1.0 - 0.75 * road_w)
+    foot = 55.0 * fbm(X, Z, 2400.0, 215, 3) * smoothstep(1500.0, 4000.0, e)
+    spine = ICZ + 800.0 + 1800.0 * np.sin((X - ICX) / 5200.0)
+    ends = 1.0 - smoothstep(9500.0, 12500.0, np.abs(X - ICX))
+    mm = np.exp(-((Z - spine) / 2300.0) ** 2) * ends * smoothstep(1500.0, 4500.0, e)
+    mm = np.maximum(mm - 0.003, 0.0)
+    land = low + und + foot
+    if np.max(mm) > 0.0:
+        ridge = 1.0 - np.abs(2.0 * fbm(X, Z, 3600.0, 221, 4) - 1.0)
+        land = land + mm * (180.0 + 1250.0 * ridge ** 1.4 * (0.55 + 0.45 * mm)) \
+            + mm * 40.0 * (fbm(X, Z, 260.0, 223, 3) - 0.5) * (1.0 - 0.8 * road_w)
+    r = np.hypot(X - VOLCANO[0], Z - VOLCANO[1])
+    if np.min(r) < 4400.0:
+        land = land + 1050.0 * np.clip(1.0 - r / 4300.0, 0.0, 1.0) ** 1.7 - 190.0 * np.exp(-(r / 420.0) ** 2)
+    for hx, hz, hr, hh in HILLS:
+        land = land + hh * np.exp(-((X - hx) ** 2 + (Z - hz) ** 2) / (hr * hr)) * smoothstep(0.0, 300.0, e)
+    return np.where(e > 0.0, land, sea)
+
+
+def biomes(X, Z, h, e):
+    """Ground cover of the island: grass, forest, snow, volcanic ash, built-up land (0..1 each).
+    Where all are 0 the ground is the sand of the dry west and north."""
+    S = Z - coast_z(X)
+    wide = wide_warp(X, Z)
+    # dry in the north-west and west, wet in the east
+    north_dry = (1.0 - smoothstep(3200.0, 5600.0, S + 0.6 * wide)) * (1.0 - smoothstep(ICX + 4200.0, ICX + 7200.0, X + wide))
+    west_dry = 1.0 - smoothstep(ICX - 7000.0, ICX - 3800.0, X + wide)
+    ash = 1.0 - smoothstep(2600.0, 5200.0, np.hypot(X - VOLCANO[0], Z - VOLCANO[1]) + wide)
+    dry = np.maximum(np.maximum(north_dry, west_dry), ash)
+    grass = (1.0 - dry) * smoothstep(40.0, 170.0, e + 60.0 * (fbm(X, Z, 300.0, 235, 2) - 0.5))
+    east = smoothstep(ICX + 1500.0, ICX + 4500.0, X + wide)
+    forest = grass * np.maximum(east, smoothstep(110.0, 300.0, h)) * (1.0 - smoothstep(700.0, 950.0, h))
+    snow = smoothstep(850.0, 1050.0, h + 150.0 * (fbm(X, Z, 500.0, 233, 2) - 0.5)) * (1.0 - 0.8 * ash)
+    urban = np.zeros_like(h)
+    for site in SITES:
+        if abs(site[2] - X.mean()) < np.ptp(X) / 2 + site[4] * 1.3 and abs(site[3] - Z.mean()) < np.ptp(Z) / 2 + site[5] * 1.3:
+            urban = np.maximum(urban, site_weight(X, Z, site) * site[7])
+    urban = urban * (e > 0.0)
+    return grass, forest, snow, ash * (e > 0.0), urban
 
 
 # ---------------------------------------------------------------- places ---
@@ -271,6 +414,40 @@ ROAD_DEFS = [
                      gate("quarry"), inland(1640, 1300), inland(1700, 800), inland(1560, 380),
                      gate("east_bay")]),
 ]
+
+
+def _ring_point(deg, inland_m):
+    """Point `inland_m` metres from the coast, in the direction `deg` (clockwise from north)."""
+    dx, dz = math.sin(math.radians(deg)), -math.cos(math.radians(deg))
+    lo, hi = 2000.0, 17000.0
+    for _ in range(30):
+        mid = (lo + hi) / 2
+        if float(inland_dist(np.array([[ICX + dx * mid]]), np.array([[ICZ + dz * mid]]))[0, 0]) > inland_m:
+            lo = mid
+        else:
+            hi = mid
+    return (ICX + dx * lo, ICZ + dz * lo)
+
+
+def site_xz(sid):
+    return next((s[2], s[3]) for s in SITES if s[0] == sid)
+
+
+# The island's trunk roads. The ring follows the coast from the east end of the cliff road
+# round the south to the west pier; the others tie the planned settlements to it.
+_ring = [_ring_point(d, 800.0) for d in range(30, 335, 4)]
+_near = lambda p: min(_ring, key=lambda q: math.hypot(q[0] - p[0], q[1] - p[1]))
+_mer, _air, _iron, _creek = site_xz("meridian"), site_xz("airport"), site_xz("ironhaven"), site_xz("dusty_creek")
+ROAD_DEFS += [
+    ("ISLAND RING", [gate("storm_watch"), inland(5300, 420), inland(6000, 640)] + _ring
+     + [inland(-2700, 520), inland(-2000, 260), gate("west_pier")]),
+    ("MERIDIAN AVENUE", [_near(site_xz("port_solenne")), (_mer[0] + 300.0, _mer[1] + 1600.0), _mer, (_mer[0] - 200.0, _mer[1] - 1500.0)]),
+    ("AIRPORT ROAD", [_mer, (_mer[0] - 2600.0, _mer[1] + 200.0), ((_mer[0] + _air[0]) / 2, (_mer[1] + _air[1]) / 2 + 300.0),
+                      (_air[0] + 2400.0, _air[1] + 300.0), _air]),
+    ("DOCK ROAD", [(_air[0] + 2400.0, _air[1] + 300.0), (_iron[0] - 300.0, _iron[1] - 900.0), _iron, _near(_iron)]),
+    ("CREEK ROAD", [_mer, (_mer[0] + 2600.0, _mer[1] - 100.0), ((_mer[0] + _creek[0]) / 2, (_mer[1] + _creek[1]) / 2 + 200.0),
+                    _creek, _near(_creek)]),
+]
 roads = []
 for name, ctrl in ROAD_DEFS:
     pts, length = catmull_rom(ctrl, step=2.0, closed=False)
@@ -298,6 +475,27 @@ def road_distance(X, Z):
 
 # --------------------------------------------------------------- terrain ---
 def raw_height(X, Z, dist):
+    """Height of the whole island before pads and formations are added."""
+    e = inland_dist(X, Z)
+    road_w = 1.0 - smoothstep(ROAD_HALF_WIDTH, 38.0, dist)
+    height = island_height(X, Z, e, road_w)
+    wl = legacy_weight(X, Z, e)
+    if np.max(wl) > 0.0:
+        height = height * (1.0 - wl) + legacy_height(X, Z, dist) * wl
+    for site in SITES:     # level building land for the planned settlements
+        if site[6] <= 0.0 or abs(site[2] - X.mean()) > np.ptp(X) / 2 + site[4] * 1.3 \
+                or abs(site[3] - Z.mean()) > np.ptp(Z) / 2 + site[5] * 1.3:
+            continue
+        w = site_weight(X, Z, site) * site[6] * smoothstep(0.0, 120.0, e)
+        height = height * (1.0 - w) + SITE_LEVEL[site[0]] * w
+    # open sea at the border of the world, whatever the noise does
+    border = np.minimum(np.minimum(X - MIN_X, MAX_X - X), np.minimum(Z - MIN_Z, MAX_Z - Z))
+    height = np.minimum(height, SEA_FLOOR + 4000.0 * smoothstep(150.0, 500.0, border))
+    return np.maximum(height, SEA_FLOOR)
+
+
+def legacy_height(X, Z, dist):
+    """The hand-built north coast: desert coast in the west, rock coast in the east."""
     S = Z - coast_z(X)                         # metres inland
     base = np.where(S > 0, 6.0 * np.tanh(S / 100.0), 9.0 * np.tanh(S / 150.0))
 
@@ -336,12 +534,16 @@ def raw_height(X, Z, dist):
     rough = np.abs(fbm(X, Z, 150.0, 67, 4) - 0.5) * 2.0
     height = height + high * (26.0 + 30.0 * fbm(X, Z, 520.0, 71, 3) + 9.0 * rough * (1.0 - 0.8 * road_w))
 
-    # tall dune walls at the land borders (sea side stays open)
-    edge = np.minimum(np.minimum(X - MIN_X, MAX_X - X), MAX_Z - Z)
-    height = height + 30.0 * (1.0 - smoothstep(0.0, 72.0, edge)) ** 2 * smoothstep(-40.0, 60.0, S)
-    # the sea always wins at the northern border, so no rock is cut off by the world's edge
-    north = 1.0 - smoothstep(0.0, 70.0, Z - MIN_Z)
-    return np.maximum(height - 60.0 * north * north, np.minimum(height, -16.0))
+    return height
+
+
+SITE_LEVEL = {}
+for _site in SITES:     # building land sits at the mean height of what was there
+    _gx, _gz = np.meshgrid(np.linspace(_site[2] - _site[4], _site[2] + _site[4], 24),
+                           np.linspace(_site[3] - _site[5], _site[3] + _site[5], 24))
+    _e = inland_dist(_gx, _gz)
+    _h = island_height(_gx, _gz, _e, np.zeros_like(_gx))
+    SITE_LEVEL[_site[0]] = max(4.0, float(np.median(_h[_e > 0.0])))
 
 
 def _pad_level(px, pz):
@@ -384,12 +586,12 @@ def terrain(X, Z):
 
 
 def quantize(h):
-    return np.clip(np.round((h - H_MIN) / H_RANGE * 65535.0), 0, 65535).astype(np.uint16)
+    return np.round(np.asarray(h) / H_UNIT).astype(np.int64)
 
 
 def stored(h):
     """Height exactly as the game will read it back."""
-    return quantize(h).astype(np.float64) / 65535.0 * H_RANGE + H_MIN
+    return quantize(h) * H_UNIT
 
 
 def height_at(x, z):
@@ -420,8 +622,8 @@ def find_cliff_features():
     """Scans the rock coast for spots that suit arches, needles, sea caves and overhangs.
     The camera looks north, so caves are only put on faces it can see into."""
     step = 6.0
-    xs = np.arange(2950.0, MAX_X - 150.0, step)
-    zs = np.arange(MIN_Z + 90.0, 320.0, step)
+    xs = np.arange(2950.0, LEG_MAX_X - 150.0, step)
+    zs = np.arange(LEG_MIN_Z + 90.0, 320.0, step)
     X, Z = np.meshgrid(xs, zs)
     H = np.vstack([terrain(X[r:r + 16], Z[r:r + 16])[0] for r in range(0, len(zs), 16)])
     R = rocky_weight(X, Z)
@@ -521,7 +723,7 @@ checkpoints = [int(round(i * n_route / n_checkpoints)) % n_route for i in range(
 
 # power line: a gently bent line of poles following the coast
 poles = []
-t = MIN_X + 120.0
+t = LEG_MIN_X + 120.0
 while t < 2350.0:    # the line ends where the cliffs begin
     def line(v):
         return float(coast_z(v)) + 205.0 + 45.0 * math.sin(v / 210.0)
@@ -570,97 +772,157 @@ def scatter(trng, count, x0, z0, height, dist, rocky, min_road, min_s, smin, sma
     return rows[ok].astype(np.float32)
 
 
-def build_tile(tx, tz):
+def encode_heights(q):
+    """Heights as a base value plus signed 16 bit residuals of a plane predictor (left + up -
+    up-left). Smooth ground then compresses to almost nothing."""
+    base = int(q[0, 0])
+    rel = q - base
+    pad = np.zeros((rel.shape[0] + 1, rel.shape[1] + 1), np.int64)
+    pad[1:, 1:] = rel
+    res = pad[1:, 1:] - pad[1:, :-1] - pad[:-1, 1:] + pad[:-1, :-1]
+    assert np.abs(res).max() < 32768, "terrain too rough to store"
+    return struct.pack("<i", base) + res.astype(np.int16).tobytes()
+
+
+N = TILE_CELLS + 3
+EMPTY = np.zeros((0, 6), np.float32)
+SEA_BLOB = b"".join([encode_heights(np.full((N, N), quantize(SEA_FLOOR))), bytes(N * N * 8),
+                     struct.pack("<B4I", 1, 0, 0, 0, 0)])
+SEA_PACKED = zlib.compress(SEA_BLOB, 9)
+SEA_COLOUR = np.full((32, 32, 3), (18, 92, 128), np.uint8)
+
+
+def build_tile(index):
+    tx, tz = index % TILES_X, index // TILES_X
     x0, z0 = MIN_X + tx * TILE, MIN_Z + tz * TILE
+    coarse = np.linspace(-CELL, TILE + 2 * CELL, 9)
+    if inland_dist(*np.meshgrid(x0 + coarse, z0 + coarse)).max() < -1000.0:   # open sea
+        return SEA_PACKED, len(SEA_BLOB), SEA_FLOOR, SEA_FLOOR, 0, SEA_COLOUR
     ax = np.arange(-1, TILE_CELLS + 2) * CELL     # one sample of margin on every side
     X, Z = np.meshgrid(x0 + ax, z0 + ax)
     h, road, dist, rocky, apron = terrain(X, Z)
     q = quantize(h)
-    hs = q.astype(np.float64) / 65535.0 * H_RANGE + H_MIN
+    hs = q * H_UNIT
+    e = inland_dist(X, Z)
+    grass, forest, snow, ash, urban = biomes(X, Z, hs, e)
     trng = np.random.default_rng([SEED, tx, tz])
 
     cx, cz = x0 + TILE / 2, z0 + TILE / 2
-    flat = 1.0 - smoothstep(330.0, 680.0, math.hypot(cx - SALT_FLATS[0], cz - SALT_FLATS[1]))
-    high = smoothstep(1500.0, 2500.0, cz - float(coast_z(cx)))
+    one = np.array([[cx]]), np.array([[cz]])
+    old = float(legacy_weight(*one, inland_dist(*one))[0, 0])      # tile of the hand-built coast?
+    flat = old * (1.0 - smoothstep(330.0, 680.0, math.hypot(cx - SALT_FLATS[0], cz - SALT_FLATS[1])))
+    high = old * smoothstep(1500.0, 2500.0, cz - float(coast_z(cx)))
     rk = float(rocky.mean())
-    lush = (1.0 - 0.9 * flat) * (1.0 - 0.5 * high) * (1.0 - 0.35 * rk)
+    empty = max(float(urban.mean()), float(snow.mean()))           # nothing is scattered here yet
+    lush = (1.0 - 0.9 * flat) * (1.0 - 0.5 * high) * (1.0 - 0.35 * rk) * (old + (1.0 - old) * 0.45) * (1.0 - empty)
+    stony = (old + (1.0 - old) * (0.4 + 1.5 * float(ash.mean()))) * (1.0 - empty)
     rocks = [scatter(trng, 1, x0, z0, hs, dist, rocky, ROAD_HALF_WIDTH + 9.0, 45.0, 0.7, 2.6, 4, 0.25)
-             for _ in range(int(trng.poisson(4.0 * (1.0 - 0.8 * flat) * (1.0 + 2.5 * high) * (1.0 + 2.0 * rk))))]
+             for _ in range(int(trng.poisson(4.0 * stony * (1.0 - 0.8 * flat) * (1.0 + 2.5 * high) * (1.0 + 2.0 * rk))))]
     rock_rows = [r for r in rocks if len(r)]
     for seed_rock in list(rock_rows):
         rock_rows.append(scatter(trng, int(trng.integers(1, 5)), x0, z0, hs, dist, rocky, ROAD_HALF_WIDTH + 5.0,
                                  30.0, 0.7, 2.6, 4, 0.25, cluster=(seed_rock[0, 0], seed_rock[0, 2])))
-    rocks = np.vstack(rock_rows) if rock_rows else np.zeros((0, 6), np.float32)
-    pebbles = scatter(trng, int(100 * (1.0 + high + rk)), x0, z0, hs, dist, rocky, ROAD_HALF_WIDTH - 2.0, 6.0,
+    rocks = np.vstack(rock_rows) if rock_rows else EMPTY
+    pebbles = scatter(trng, int(100 * stony * (1.0 + high + rk)), x0, z0, hs, dist, rocky, ROAD_HALF_WIDTH - 2.0, 6.0,
                       0.12, 0.38, 4, 0.2)
     boulders = scatter(trng, int(110 * rk), x0, z0, hs, dist, rocky, 0.0, 0.0, 1.2, 3.0, 4, 0.3,
                        shore=True)
     shrubs = scatter(trng, int(250 * lush), x0, z0, hs, dist, rocky, ROAD_HALF_WIDTH - 1.0, 34.0, 0.8, 2.1, 3)
+    for rows in (rocks, pebbles, boulders, shrubs):     # the game's origin is the island's centre
+        rows[:, 0] += OX
+        rows[:, 2] += OZ
 
-    # horizontal delta coding makes the smooth 16 bit heights compress well
-    delta = np.diff(q.ravel().astype(np.int32), prepend=0).astype(np.uint16)
     has_water = bool(hs.min() < 0.6)
     gz, gx = np.gradient(hs, CELL)
     # tiles with rock faces get a finer mesh in the game
     has_cliffs = bool(((np.hypot(gx, gz) > 0.5) & (rocky > 0.04)).any())
+    u8 = lambda *ch: (np.clip(np.stack(ch, axis=-1), 0.0, 1.0) * 255).astype(np.uint8).tobytes()
     blob = b"".join([
-        delta.tobytes(),
-        # ground mask, three interleaved channels: road, rock-coast weight, bare rock
-        (np.stack([road, rocky, apron], axis=-1) * 255).astype(np.uint8).tobytes(),
+        encode_heights(q),
+        u8(road, rocky, apron, urban),      # ground mask: road, rock-coast weight, bare rock, built-up
+        u8(grass, forest, snow, ash),       # ground cover
         struct.pack("<B4I", int(has_water) | (int(has_cliffs) << 1) | (int(rk > 0.5) << 2), len(rocks), len(pebbles), len(shrubs), len(boulders)),
         rocks.tobytes(), pebbles.tobytes(), shrubs.tobytes(), boulders.tobytes()])
-    return blob, h, road[1:-1, 1:-1], rocks, rocky[1:-2:4, 1:-2:4]
+
+    # 8 m per pixel picture of the tile for the map
+    c = lambda a: a[1:-2:4, 1:-2:4][..., None]
+    hh = h[1:-2:4, 1:-2:4]
+    dh = hh - h[0:-3:4, 1:-2:4]
+    shade = np.clip(0.62 + dh * 0.20 + np.minimum(hh, 60.0) / 400.0, 0.3, 1.0)[..., None]
+    slope = np.clip(np.abs(dh) / 8.0, 0.0, 1.0)[..., None]
+    img = np.array([226, 196, 142]) * np.ones_like(shade)
+    img = img * (1 - c(rocky)) + np.array([150, 160, 96]) * c(rocky)
+    img = img * (1 - c(grass)) + np.array([128, 158, 84]) * c(grass)
+    img = img * (1 - c(forest)) + np.array([62, 104, 62]) * c(forest)
+    img = img * (1 - c(ash)) + np.array([74, 66, 64]) * c(ash)
+    stone = slope * np.clip(c(rocky) + c(grass) + c(ash) + (hh[..., None] > 150.0), 0.0, 1.0)
+    img = img * (1 - stone) + np.array([124, 118, 112]) * stone
+    img = img * (1 - c(snow)) + np.array([240, 244, 250]) * c(snow)
+    img = img * (1 - 0.8 * c(urban)) + np.array([150, 148, 150]) * 0.8 * c(urban)
+    img = img * shade
+    rr = c(road)
+    img = img * (1.0 - 0.6 * rr) + np.array([255, 240, 200]) * 0.6 * rr
+    sea = np.clip(-hh / 6.0, 0.0, 1.0)[..., None]
+    img = np.where(hh[..., None] < 0.08, np.array([64, 196, 176]) * (1 - sea) + np.array([18, 92, 128]) * sea, img)
+    return zlib.compress(blob, 9), len(blob), float(h.min()), float(h.max()), len(rocks), img.astype(np.uint8)
 
 
+import multiprocessing
 overview = np.zeros((TILES_Z * 32, TILES_X * 32, 3), np.uint8)   # 8 m per pixel
 blobs = []
 h_lo, h_hi, n_rocks = 1e9, -1e9, 0
-for tz in range(TILES_Z):
-    for tx in range(TILES_X):
-        blob, h, road, rocks, rk = build_tile(tx, tz)
-        blobs.append((zlib.compress(blob, 9), len(blob)))
-        h_lo, h_hi, n_rocks = min(h_lo, h.min()), max(h_hi, h.max()), n_rocks + len(rocks)
-        hh, rr = h[1:-2:4, 1:-2:4], road[:-1:4, :-1:4]
-        shade = np.clip(0.55 + (hh - h[0:-3:4, 1:-2:4]) * 0.20 + hh / 160.0, 0.25, 1.0)
-        img = np.stack([shade * 226, shade * 196, shade * 142], axis=-1)
-        slope = np.clip(np.abs(hh - h[0:-3:4, 1:-2:4]) / 8.0, 0.0, 1.0)[..., None]
-        heath = (shade[..., None] * np.array([150, 160, 96])) * (1 - slope) + np.array([120, 112, 104]) * slope
-        img = img * (1 - rk[..., None]) + heath * rk[..., None]
-        img = img * (1.0 - 0.45 * rr[..., None]) + np.array([255, 236, 190]) * 0.45 * rr[..., None]
-        sea = np.clip(-hh / 6.0, 0.0, 1.0)[..., None]
-        img = np.where(hh[..., None] < 0.08, np.array([64, 196, 176]) * (1 - sea) + np.array([18, 92, 128]) * sea, img)
-        overview[tz * 32:(tz + 1) * 32, tx * 32:(tx + 1) * 32] = img.astype(np.uint8)
-    print(f"\rtiles: row {tz + 1}/{TILES_Z}", end="", flush=True)
+with multiprocessing.get_context("fork").Pool() as pool:
+    for i, (data, raw, lo, hi, nr, img) in enumerate(pool.imap(build_tile, range(TILES_X * TILES_Z), chunksize=32)):
+        blobs.append((data, raw))
+        h_lo, h_hi, n_rocks = min(h_lo, lo), max(h_hi, hi), n_rocks + nr
+        tx, tz = i % TILES_X, i // TILES_X
+        overview[tz * 32:(tz + 1) * 32, tx * 32:(tx + 1) * 32] = img
+        if tx == TILES_X - 1:
+            print(f"\rtiles: row {tz + 1}/{TILES_Z}", end="", flush=True)
 print()
 
-# pack: header, index (offset u64, packed u32, raw u32 per tile), blobs
+# pack: tiles.bin holds the header and the index (offset u64, packed u32, raw u32 per tile);
+# the blobs follow in tiles_00.bin, tiles_01.bin ... The top 24 bits of an offset are the
+# number of the part file. Parts stay small enough for git hosting.
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
-header_size = 16 + len(blobs) * 16
+for name in os.listdir(os.path.dirname(TILES)):
+    if name.startswith("tiles_") and name.endswith(".bin"):
+        os.remove(os.path.join(os.path.dirname(TILES), name))
+parts, index = [bytearray()], []
+for data, raw in blobs:
+    if len(parts[-1]) + len(data) > PART_SIZE:
+        parts.append(bytearray())
+    index.append(((len(parts) - 1) << 40 | len(parts[-1]), len(data), raw))
+    parts[-1] += data
 with open(TILES, "wb") as f:
-    f.write(struct.pack("<4s3I", b"TDRW", 6, TILES_X, TILES_Z))
-    offset = header_size
-    for data, raw in blobs:
-        f.write(struct.pack("<QII", offset, len(data), raw))
-        offset += len(data)
-    for data, _raw in blobs:
-        f.write(data)
+    f.write(struct.pack("<4s3I", b"TDRW", 7, TILES_X, TILES_Z))
+    for entry in index:
+        f.write(struct.pack("<QII", *entry))
+for k, part in enumerate(parts):
+    with open(TILES.replace(".bin", f"_{k:02d}.bin"), "wb") as f:
+        f.write(part)
 
+route_pts = [[round(x + OX, 2), y, round(z + OZ, 2)] for x, y, z in route_pts]
+poles = [[round(x + OX, 2), y, round(z + OZ, 2), yaw] for x, y, z, yaw in poles]
 world = {
-    "min_x": MIN_X, "min_z": MIN_Z, "tiles_x": TILES_X, "tiles_z": TILES_Z,
-    "tile_cells": TILE_CELLS, "cell": CELL, "h_min": H_MIN, "h_range": H_RANGE,
+    "min_x": MIN_X + OX, "min_z": MIN_Z + OZ, "tiles_x": TILES_X, "tiles_z": TILES_Z,
+    "tile_cells": TILE_CELLS, "cell": CELL, "h_unit": H_UNIT,
     "road_half_width": ROAD_HALF_WIDTH,
     "regions": [{"id": "desert_coast", "name": "DESERT COAST"}, {"id": "rock_coast", "name": "ROCK COAST"}],
+    # planned settlements: land is levelled and marked, nothing is built there yet
+    "sites": [{"id": sid, "name": name, "x": round(sx + OX, 1), "z": round(sz + OZ, 1), "rx": rx, "rz": rz,
+               "y": round(SITE_LEVEL[sid], 1)} for sid, name, sx, sz, rx, rz, _f, _u in SITES],
     "route_length": round(float(route_len), 1),
     "route": route_pts,
     "checkpoints": checkpoints,
     "roads": [{"name": name, "length": round(float(length), 1),
-               "points": [[round(float(x), 1), round(float(z), 1)] for x, z in pts[::4]]}
+               "points": [[round(float(x) + OX, 1), round(float(z) + OZ, 1)] for x, z in pts[::4]]}
               for name, pts, length in roads],
     "poles": poles,
-    "cliffs": [[m, round(x, 2), round(y, 2), round(z, 2), round(yaw, 3), round(s, 3)]
+    "cliffs": [[m, round(x + OX, 2), round(y, 2), round(z + OZ, 2), round(yaw, 3), round(s, 3)]
                for m, x, y, z, yaw, s, _feet in CLIFF_FEATURES],
-    "places": [{"id": pid, "model": model, "name": name, "x": round(float(px), 2),
-                "z": round(float(pz), 2), "y": round(float(stored(np.array(h0))), 2),
+    "places": [{"id": pid, "model": model, "name": name, "x": round(float(px) + OX, 2),
+                "z": round(float(pz) + OZ, 2), "y": round(float(stored(np.array(h0))), 2),
                 "yaw": math.radians(yaw)}
                for (pid, model, name, _x, _s, yaw), (px, pz), h0 in zip(PLACE_DEFS, PLACE_XZ, PAD_LEVEL)],
 }
@@ -670,9 +932,9 @@ with open(OUT, "w") as f:
 from PIL import Image
 Image.fromarray(overview).save(OVERVIEW)
 
-size_mb = os.path.getsize(TILES) / 1e6
+size_mb = sum(len(p) for p in parts) / 1e6
 print(f"world {TILES_X * TILE / 1000:.1f} x {TILES_Z * TILE / 1000:.1f} km, {len(blobs)} tiles, "
-      f"{size_mb:.1f} MB, heights {h_lo:.1f} .. {h_hi:.1f} m")
+      f"{size_mb:.1f} MB in {len(parts)} parts, heights {h_lo:.1f} .. {h_hi:.1f} m")
 print(f"race route {route_len:.0f} m / {n_checkpoints} checkpoints, "
       f"roads {sum(l for _n, _p, l in roads) / 1000:.1f} km, {len(PLACE_DEFS)} places, "
       f"{n_rocks} rocks, {len(poles)} poles")
@@ -683,3 +945,31 @@ for name, pts, _length in roads:   # sanity check: no road may dip into the sea 
     steep = np.abs(np.diff(ys)).max() / 2.0
     if ys.min() < 1.0 or steep > 0.45:
         print(f"WARNING {name}: lowest point {ys.min():.1f} m, steepest grade {steep * 100:.0f} %")
+
+# labelled map of the whole island for planning (docs/island_map.png)
+from PIL import ImageDraw, ImageFont
+plan = Image.fromarray(overview).resize((TILES_X * 16, TILES_Z * 16), Image.LANCZOS)
+draw = ImageDraw.Draw(plan)
+font_dir = os.path.join(ROOT, "assets", "fonts")
+big = ImageFont.truetype(os.path.join(font_dir, "BarlowCondensed-BoldItalic.ttf"), 30)
+small = ImageFont.truetype(os.path.join(font_dir, "BarlowCondensed-Medium.ttf"), 21)
+
+
+def label(x, z, text, font, fill):
+    px, pz = (x - MIN_X) / 16.0, (z - MIN_Z) / 16.0
+    draw.text((px, pz), text, font=font, fill=fill, anchor="mm", stroke_width=3, stroke_fill=(20, 28, 36))
+
+
+for _sid, name, sx, sz, _rx, _rz, _f, _u in SITES:
+    label(sx, sz, name, big, (255, 255, 255))
+for (pid, _m, name, _x, _s, _y), (px, pz) in zip(PLACE_DEFS, PLACE_XZ):
+    if pid in ("depot", "lighthouse", "salt_flats", "mesa"):
+        label(px, pz, name, small, (255, 236, 190))
+for text, gx_, gz_ in [("DESERT COAST", -1500, -9300), ("ROCK COAST", 2700, -9300), ("MOUNT EMBER", -9300, 2200),
+                       ("HIGH RANGE", -1500, 900), ("EAST WOODS", 9500, 2500), ("WEST BADLANDS", -9500, -3500),
+                       ("FARMLAND", 3500, 8000), ("NORTH PLAINS", 500, -4500)]:
+    label(gx_ - OX, gz_ - OZ, text, small, (200, 232, 255))
+# scale bar: 5 km
+draw.rectangle((40, plan.height - 50, 40 + 5000 / 16.0, plan.height - 44), fill=(255, 255, 255))
+draw.text((40, plan.height - 78), "5 KM", font=small, fill=(255, 255, 255))
+plan.save(MAP)

@@ -34,8 +34,7 @@ var focus_node: Node3D               ## tiles are streamed around this node
 var extra_focus: Array[Vector3] = [] ## further points that need terrain (fixed cameras)
 
 var _data: Dictionary
-var _h_min := 0.0
-var _h_range := 1.0
+var _h_unit := 1.0 / 128.0
 var _n := 131                        # samples per tile side incl. one sample of margin
 var _offsets := PackedInt64Array()
 var _sizes := PackedInt32Array()
@@ -85,8 +84,7 @@ func _ready() -> void:
 	max_x = min_x + tiles_x * tile_size
 	max_z = min_z + tiles_z * tile_size
 	_n = tile_cells + 3
-	_h_min = _data["h_min"]
-	_h_range = _data["h_range"]
+	_h_unit = _data["h_unit"]
 	road_half_width = _data["road_half_width"]
 	overview = load("res://assets/world/overview.png")
 	_read_index()
@@ -282,8 +280,12 @@ func rock_coast_at(x: float, z: float) -> float:
 	if not _tiles.has(key):
 		return -1.0
 	var o := _tile_origin(key)
-	var img: Image = _tiles[key]["mask"]
-	return img.get_pixel(clampi(int((x - o.x) / cell) + 1, 0, _n - 1), clampi(int((z - o.y) / cell) + 1, 0, _n - 1)).g
+	var px := clampi(int((x - o.x) / cell) + 1, 0, _n - 1)
+	var pz := clampi(int((z - o.y) / cell) + 1, 0, _n - 1)
+	var cover: Color = (_tiles[key]["biome"] as Image).get_pixel(px, pz)
+	var ground: Color = (_tiles[key]["mask"] as Image).get_pixel(px, pz)
+	# everything but the desert shares the clear light of the rock coast for now
+	return maxf(maxf(ground.g, ground.a), maxf(maxf(cover.r, cover.b), cover.a))
 
 
 ## Light and air follow the region: warm sandy haze in the desert, clear sea light on the
@@ -333,37 +335,54 @@ func _job(key: Vector2i) -> void:
 ## Reads one tile from the pack. Runs on worker threads: touches no nodes.
 func _decode_tile(key: Vector2i, full: bool) -> Dictionary:
 	var index := key.y * tiles_x + key.x
-	var f := FileAccess.open(TILE_PATH, FileAccess.READ)
-	f.seek(_offsets[index])
+	# the top bits of an offset name the part file that holds the tile
+	var f := FileAccess.open(TILE_PATH.replace(".bin", "_%02d.bin" % (_offsets[index] >> 40)), FileAccess.READ)
+	f.seek(_offsets[index] & 0xFFFFFFFFFF)
 	var raw := f.get_buffer(_sizes[index]).decompress(_raws[index], FileAccess.COMPRESSION_DEFLATE)
 	var count := _n * _n
 	var h := PackedFloat32Array()
 	h.resize(count)
-	var acc := 0
-	var k := _h_range / 65535.0
+	# heights: a base value, then what a plane through the left, upper and upper-left
+	# neighbour failed to predict
+	var q := PackedInt32Array()
+	q.resize(count)
+	var base := raw.decode_s32(0)
 	var lo := INF
 	var hi := -INF
-	for i in count:
-		acc = (acc + raw.decode_u16(i * 2)) & 0xFFFF
-		var v := acc * k + _h_min
-		h[i] = v
-		lo = minf(lo, v)
-		hi = maxf(hi, v)
+	var i := 0
+	for row in _n:
+		for col in _n:
+			var v := raw.decode_s16(4 + i * 2)
+			if col > 0:
+				v += q[i - 1]
+			if row > 0:
+				v += q[i - _n]
+				if col > 0:
+					v -= q[i - _n - 1]
+			q[i] = v
+			var y := (base + v) * _h_unit
+			h[i] = y
+			lo = minf(lo, y)
+			hi = maxf(hi, y)
+			i += 1
 	var d := {"key": key, "h": h}
 	if not full:
 		return d
 	d["lo"] = lo
 	d["hi"] = hi
 	d["height_img"] = Image.create_from_data(_n, _n, false, Image.FORMAT_RF, h.to_byte_array())
-	# ground mask: R = road, G = rock coast weight, B = bare rock
-	d["mask_img"] = Image.create_from_data(_n, _n, false, Image.FORMAT_RGB8, raw.slice(count * 2, count * 5))
+	var o := 4 + count * 2
+	# ground mask: R = road, G = rock coast weight, B = bare rock, A = built-up land
+	d["mask_img"] = Image.create_from_data(_n, _n, false, Image.FORMAT_RGBA8, raw.slice(o, o + count * 4))
+	# ground cover: R = grass, G = forest, B = snow, A = volcanic ash
+	d["biome_img"] = Image.create_from_data(_n, _n, false, Image.FORMAT_RGBA8, raw.slice(o + count * 4, o + count * 8))
 	# collider: the tile without its margin
 	var inner := PackedFloat32Array()
 	var side := tile_cells + 1
 	for row in side:
 		inner.append_array(h.slice((row + 1) * _n + 1, (row + 1) * _n + 1 + side))
 	d["collider"] = inner
-	var o := count * 5
+	o += count * 8
 	d["water"] = (raw[o] & 1) != 0
 	d["cliffs"] = (raw[o] & 2) != 0
 	d["rocky"] = (raw[o] & 4) != 0
@@ -401,7 +420,7 @@ func _spawn_tile(key: Vector2i, d: Dictionary) -> void:
 	var root := Node3D.new()
 	root.name = "Tile_%d_%d" % [key.x, key.y]
 	add_child(root)
-	_tiles[key] = {"root": root, "h": d["h"], "mask": d["mask_img"]}
+	_tiles[key] = {"root": root, "h": d["h"], "mask": d["mask_img"], "biome": d["biome_img"]}
 	_hcache.erase(key)
 
 	var height_tex := ImageTexture.create_from_image(d["height_img"])
@@ -409,6 +428,7 @@ func _spawn_tile(key: Vector2i, d: Dictionary) -> void:
 	mat.set_shader_parameter("height_tex", height_tex)
 	var mask_tex := ImageTexture.create_from_image(d["mask_img"])
 	mat.set_shader_parameter("mask_tex", mask_tex)
+	mat.set_shader_parameter("biome_tex", ImageTexture.create_from_image(d["biome_img"]))
 	mat.set_shader_parameter("tile_origin", origin)
 	var lo: float = d["lo"]
 	var hi: float = d["hi"]
@@ -618,33 +638,34 @@ func _setup_water() -> void:
 	_water_mat.set_shader_parameter("foam_tex", foam)
 	_water_mat.set_shader_parameter("tile_cell", cell)
 	_water_mat.set_shader_parameter("tile_samples", float(_n))
-	_water_mat.set_shader_parameter("north_edge", min_z)
 
-	# flat open sea beyond the northern edge of the world
+	# flat open sea beyond every edge of the world, with an opaque floor below it so the
+	# horizon never shows the void
 	var deep := Image.create(1, 1, false, Image.FORMAT_RF)
-	deep.set_pixel(0, 0, Color(-9.0, 0.0, 0.0))
+	deep.set_pixel(0, 0, Color(-16.0, 0.0, 0.0))
 	var far_mat: ShaderMaterial = _water_mat.duplicate()
 	far_mat.set_shader_parameter("wave_scale", 0.0)
 	far_mat.set_shader_parameter("height_tex", ImageTexture.create_from_image(deep))
-	far_mat.set_shader_parameter("mask_tex", ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RGB8)))
-	var far_plane := PlaneMesh.new()
-	far_plane.size = Vector2(tiles_x * tile_size + 4000.0, 2000.0)
-	var mid_x := (min_x + max_x) * 0.5
-	var far := MeshInstance3D.new()
-	far.name = "OpenSea"
-	far.mesh = far_plane
-	far.material_override = far_mat
-	far.position = Vector3(mid_x, 0.0, min_z - 1000.0)
-	far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(far)
-	# opaque sea floor out there so the horizon never shows the void
+	far_mat.set_shader_parameter("mask_tex", ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RGBA8)))
 	var floor_mat := StandardMaterial3D.new()
 	floor_mat.albedo_color = Color(0.45, 0.40, 0.30)
-	var fl := MeshInstance3D.new()
-	fl.mesh = far_plane
-	fl.material_override = floor_mat
-	fl.position = Vector3(mid_x, -6.0, min_z - 1000.0)
-	add_child(fl)
+	var w := tiles_x * tile_size
+	var d := tiles_z * tile_size
+	var mid := Vector2((min_x + max_x) * 0.5, (min_z + max_z) * 0.5)
+	const FAR := 3000.0
+	for side in [[Vector2(0.0, -(d + FAR) * 0.5), Vector2(w + 2.0 * FAR, FAR)],
+			[Vector2(0.0, (d + FAR) * 0.5), Vector2(w + 2.0 * FAR, FAR)],
+			[Vector2(-(w + FAR) * 0.5, 0.0), Vector2(FAR, d)],
+			[Vector2((w + FAR) * 0.5, 0.0), Vector2(FAR, d)]]:
+		var plane := PlaneMesh.new()
+		plane.size = side[1]
+		for layer in 2:
+			var mi := MeshInstance3D.new()
+			mi.mesh = plane
+			mi.material_override = far_mat if layer == 0 else floor_mat
+			mi.position = Vector3(mid.x + side[0].x, 0.0 if layer == 0 else -16.0, mid.y + side[0].y)
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mi)
 
 
 func _meshes_from(path: String) -> Dictionary:

@@ -12,6 +12,14 @@ uniform vec3 sand_wet : source_color = vec3(0.58, 0.45, 0.30);
 uniform vec3 road_tint : source_color = vec3(0.95, 0.86, 0.68);
 uniform float ripple_strength = 0.32;
 uniform vec3 track_dirt : source_color = vec3(0.56, 0.47, 0.34);
+// per-tile ground cover of the island: R = grass, G = forest, B = snow, A = volcanic ash
+uniform sampler2D biome_tex : filter_linear, repeat_disable;
+uniform vec3 grass_a : source_color = vec3(0.36, 0.45, 0.14);
+uniform vec3 grass_b : source_color = vec3(0.54, 0.54, 0.22);
+uniform vec3 forest_floor : source_color = vec3(0.21, 0.29, 0.11);
+uniform vec3 snow_col : source_color = vec3(0.90, 0.93, 0.97);
+uniform vec3 ash_col : source_color = vec3(0.15, 0.14, 0.14);
+uniform vec3 paved : source_color = vec3(0.42, 0.42, 0.44);
 
 varying vec3 wpos;
 varying float up;  // 1 on flat ground, towards 0 on cliff faces
@@ -52,7 +60,8 @@ void fragment() {
 	vec3 col = mix(sand_dark, sand_light, clamp(n_low * 0.75 + n_mid * 0.35 + n_hi * 0.1 - 0.05, 0.0, 1.0));
 
 	// compacted racing line
-	vec3 mask = texture(mask_tex, huv(wpos.xz)).rgb;
+	vec4 mask = texture(mask_tex, huv(wpos.xz));
+	vec4 cover = texture(biome_tex, huv(wpos.xz));
 	float road = mask.r * smoothstep(0.15, 0.55, n_mid + mask.r * 0.45);
 	col = mix(col, road_tint * (0.94 + 0.08 * n_hi), road * 0.5);
 
@@ -77,6 +86,25 @@ void fragment() {
 	col = mix(col, coast_col, max(rocky, steep * smoothstep(0.05, 0.3, mask.g)));
 	float bare = max(rocky, steep * mask.g);
 	float stone = steep * smoothstep(0.05, 0.3, mask.g);
+
+	// --- the rest of the island, so far only as ground cover: meadows, forest floor, ash
+	// fields, snow, and bare rock wherever the mountains get steep
+	float patchy = (n_mid - 0.5) * 0.5 + (n_hi - 0.5) * 0.25;
+	vec3 turf = mix(grass_a, grass_b, clamp(n_low * 0.8 + n_mid * 0.5 - 0.15, 0.0, 1.0)) * (0.9 + 0.2 * n_hi);
+	turf = mix(turf, forest_floor * (0.85 + 0.3 * n_mid), smoothstep(0.3, 0.7, cover.g + patchy));
+	turf = mix(turf, track_dirt * (0.92 + 0.12 * n_hi), road * 0.85);
+	col = mix(col, turf, smoothstep(0.25, 0.75, cover.r + patchy));
+	float ash = smoothstep(0.2, 0.8, cover.a + patchy);
+	col = mix(col, ash_col * (0.8 + 0.5 * n_mid), ash * (1.0 - 0.5 * road));
+	float wild = clamp(cover.r + cover.b + cover.a + smoothstep(60.0, 140.0, wpos.y), 0.0, 1.0) * (1.0 - rocky);
+	float crag = (1.0 - smoothstep(0.62, 0.80, up + (n_hi - 0.5) * 0.10)) * wild;
+	col = mix(col, rock * mix(1.0, 0.5, ash), crag);
+	// snow lies on anything that is not too steep
+	col = mix(col, snow_col * (0.93 + 0.1 * n_mid), smoothstep(0.3, 0.7, cover.b + patchy) * smoothstep(0.45, 0.70, up));
+	// built-up land is only marked for now
+	col = mix(col, paved * (0.9 + 0.2 * n_mid), mask.a * 0.85 * (1.0 - road));
+	stone = max(stone, crag);
+	bare = max(bare, max(crag, max(mask.a, cover.b)));
 	NORMAL = normalize(mix(NORMAL, facet, stone * ROCK_FACETING));
 
 	// --- beach: damp band, freshly wetted sheen, submerged sand with caustics

@@ -63,7 +63,7 @@ Everything in `assets/` is generated, so the map and models can be changed and r
 blender --background --python tools/build_assets.py
 # (or: pip install bpy && python3 tools/build_assets.py)
 
-# world -> assets/world/{world.json,tiles.bin,overview.png}  (needs numpy and Pillow)
+# world -> assets/world/{world.json,tiles*.bin,overview.png}, docs/island_map.png  (needs numpy and Pillow)
 python3 tools/build_world.py
 ```
 
@@ -73,15 +73,25 @@ overwrites both.
 
 ## The world
 
-The world is 7 x 4 km for now and built to grow: it is cut into 256 m tiles and only the
-tiles within about 250 m of the car are loaded (8-12 at a time), decoded on worker threads.
-Memory and frame cost therefore stay the same however large the map becomes.
+The world is one island of about 28 x 21 km in a 32.8 x 24.6 km sea. It is cut into 256 m
+tiles and only the tiles within about 250 m of the car are loaded (8-12 at a time), decoded
+on worker threads. Memory and frame cost therefore stay the same however large the map is.
+The game's origin is the middle of the island, so no point is further than about 16 km from
+it and float precision stays in the millimetre range.
 
-![World map](assets/world/overview.png)
+![Island map](docs/island_map.png)
+
+Only the north coast (Desert Coast, Rock Coast) is built out so far. The rest of the island
+is a coarse layout to plan with: terrain, ground cover (meadow, forest floor, snow, volcanic
+ash), levelled and marked building land for the planned settlements (`SITE_DEFS`), and
+111 km of trunk roads. There are no buildings, trees or mountain passes yet.
 
 - `tools/build_world.py` evaluates terrain, roads and props tile by tile from functions of
-  (x, z); change `TILES_X` / `TILES_Z` to resize the world. 7 x 4 km takes about 20 s to
-  build and 9 MB on disk, so 20 x 20 km is roughly 5 minutes and 130 MB.
+  (x, z), on all CPU cores; the full island takes about five minutes. Output is
+  `tiles.bin` (index) plus `tiles_00.bin`, `tiles_01.bin` ... (75 MB in parts of at most
+  48 MB, so they stay below the file size limits of git hosting).
+- The generator works in the coordinates of the north coast (race track at 0/0) and shifts
+  everything by `OX`/`OZ` when writing. Use `G(x, z)` to place things by game coordinates.
 - Regions: **Desert Coast** in the west, **Rock Coast** (cliffs, sea stacks, heavy surf) in
   the east. A region is a weight function plus a terrain function in the generator; the
   weight is stored in every tile's ground mask, and the ground and sea shaders blend by it.

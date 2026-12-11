@@ -53,6 +53,7 @@ var _noise_tex: NoiseTexture2D
 var _sand_mat: ShaderMaterial
 var _water_mat: ShaderMaterial
 var _tile_mesh: PlaneMesh
+var _cliff_mesh: PlaneMesh            # 1 m grid for tiles with rock faces
 var _water_mesh: PlaneMesh
 var _rock_meshes: Array[Mesh] = []
 var _rock_shapes: Array[Shape3D] = []
@@ -326,7 +327,8 @@ func _decode_tile(key: Vector2i, full: bool) -> Dictionary:
 		inner.append_array(h.slice((row + 1) * _n + 1, (row + 1) * _n + 1 + side))
 	d["collider"] = inner
 	var o := count * 4
-	d["water"] = raw[o] != 0
+	d["water"] = (raw[o] & 1) != 0
+	d["cliffs"] = (raw[o] & 2) != 0
 	var counts := [raw.decode_u32(o + 1), raw.decode_u32(o + 5), raw.decode_u32(o + 9), raw.decode_u32(o + 13)]
 	o += 17
 	var lists: Array[PackedFloat32Array] = []
@@ -373,11 +375,11 @@ func _spawn_tile(key: Vector2i, d: Dictionary) -> void:
 	var lo: float = d["lo"]
 	var hi: float = d["hi"]
 	var mi := MeshInstance3D.new()
-	mi.mesh = _tile_mesh
+	mi.mesh = _cliff_mesh if d["cliffs"] else _tile_mesh
 	mi.material_override = mat
 	mi.position = centre
-	mi.custom_aabb = AABB(Vector3(-tile_size * 0.5, lo - 1.0, -tile_size * 0.5),
-			Vector3(tile_size, hi - lo + 2.0, tile_size))
+	mi.custom_aabb = AABB(Vector3(-tile_size * 0.5 - 3.0, lo - 3.0, -tile_size * 0.5 - 3.0),
+			Vector3(tile_size + 6.0, hi - lo + 6.0, tile_size + 6.0))
 	root.add_child(mi)
 
 	var shape := HeightMapShape3D.new()
@@ -520,6 +522,10 @@ func _setup_terrain() -> void:
 	_tile_mesh.size = Vector2(tile_size, tile_size)
 	_tile_mesh.subdivide_width = tile_cells - 1
 	_tile_mesh.subdivide_depth = tile_cells - 1
+	_cliff_mesh = PlaneMesh.new()
+	_cliff_mesh.size = Vector2(tile_size, tile_size)
+	_cliff_mesh.subdivide_width = tile_cells * 2 - 1
+	_cliff_mesh.subdivide_depth = tile_cells * 2 - 1
 	_sand_mat = ShaderMaterial.new()
 	_sand_mat.shader = load("res://shaders/sand.gdshader")
 	_sand_mat.set_shader_parameter("noise_tex", _noise_tex)

@@ -161,14 +161,15 @@ def rocky_height(X, Z):
     # a 2D-warped shoreline gives headlands, coves and the odd island
     Sw = (S + 150.0 * (fbm(X, Z, 360.0, 81, 3) - 0.5) + 190.0 * (fbm(X, Z, 150.0, 83, 2) - 0.5)
           + 9.0 * (fbm(X, Z, 17.0, 84, 2) - 0.5))
-    # the shoreline breaks along joints: blocks of rock step in and out
-    block, _edge = cellular(X, Z, 15.0, 101)
-    chip, _edge2 = cellular(X, Z, 6.5, 104)
-    Sw = Sw + 13.0 * (block - 0.5) + 4.5 * (chip - 0.5)
+    # erosion: ridged noise carves buttresses and gullies into the shoreline, the way
+    # water and frost open up a cliff - irregular, but never stepped or square
+    spur = 1.0 - np.abs(2.0 * fbm(X, Z, 46.0, 101, 3) - 1.0)
+    nick = 1.0 - np.abs(2.0 * fbm(X, Z, 15.0, 104, 2) - 1.0)
+    Sw = Sw + 20.0 * (spur - 0.6) + 5.0 * (nick - 0.6)
     plateau = 4.0 + 46.0 * fbm(X, Z, 620.0, 85, 2) + 7.0 * (fbm(X, Z, 280.0, 91, 3) - 0.5) \
         + 1.4 * (fbm(X, Z, 38.0, 92, 2) - 0.5)
     cove = smoothstep(0.60, 0.74, fbm(X, Z, 480.0, 87, 2))      # here the cliff relaxes into a ramp
-    width = 10.0 + 150.0 * cove
+    width = 9.0 + 14.0 * fbm(X, Z, 70.0, 106, 2) + 150.0 * cove
     t = np.clip(Sw / width, 0.0, 1.0)
     # steep to the very top, then a sharp edge: a cliff, not a hill
     face = 0.3 * t * t * (3 - 2 * t) + 0.7 * t ** 1.5
@@ -176,18 +177,17 @@ def rocky_height(X, Z):
     face = face - 0.13 * np.abs(fbm(X, Z, 13.0, 93, 2) - 0.5) * 2.0 * np.sin(math.pi * t) * (1.0 - cove)
     # two rock ledges break up the face
     face = face + 0.05 * np.sin(face * math.pi * 3.0) * (1.0 - cove)
-    # ledges: every block breaks off at its own heights, so the face is stepped, not smooth
-    steps = 4.0
-    ledge = np.clip((np.floor(face * steps + block) - block + 0.35 * chip) / steps, 0.0, 1.0)
-    face = np.where(t >= 1.0, 1.0, face + (ledge - face) * 0.8 * (1.0 - cove))
+    # a broken shelf of fallen rock at the foot, and a weathered, slightly rounded brow
+    face = face + 0.05 * np.sin(np.clip(t * 4.0, 0.0, 1.0) * math.pi) * nick * (1.0 - cove)
+    face = np.clip(face, 0.0, 1.0)
     land = 0.5 + plateau * face
     sea = -15.0 * np.tanh(-Sw / 55.0)
     # skerries and sea stacks close to the shore
     # sea stacks: flat-topped pillars of the old shoreline, standing clear of the water
-    field = fbm(X, Z, 58.0, 89, 3) + 0.07 * (block - 0.5) + 0.03 * (chip - 0.5)
-    reef = smoothstep(0.625, 0.655, field) * smoothstep(-170.0, -30.0, Sw)
-    low = smoothstep(0.54, 0.60, field) * smoothstep(-170.0, -30.0, Sw)   # skerries
-    sea = sea + low * (7.0 + 4.0 * chip) + reef * (8.0 + 30.0 * fbm(X, Z, 140.0, 90, 2) + 5.0 * block)
+    field = fbm(X, Z, 58.0, 89, 3) + 0.035 * (spur - 0.6) + 0.02 * (nick - 0.6)
+    reef = smoothstep(0.615, 0.665, field) * smoothstep(-170.0, -30.0, Sw)
+    low = smoothstep(0.53, 0.61, field) * smoothstep(-170.0, -30.0, Sw)   # skerries
+    sea = sea + low * (6.0 + 4.0 * nick) + reef * (8.0 + 30.0 * fbm(X, Z, 140.0, 90, 2)) * (0.8 + 0.2 * spur)
     return np.where(Sw > 0, land, np.minimum(sea, 30.0))
 
 
@@ -470,11 +470,14 @@ def build_tile(tx, tz):
     # horizontal delta coding makes the smooth 16 bit heights compress well
     delta = np.diff(q.ravel().astype(np.int32), prepend=0).astype(np.uint16)
     has_water = bool(hs.min() < 0.6)
+    gz, gx = np.gradient(hs, CELL)
+    # tiles with rock faces get a finer mesh in the game
+    has_cliffs = bool(((np.hypot(gx, gz) > 0.5) & (rocky > 0.04)).any())
     blob = b"".join([
         delta.tobytes(),
         # ground mask, two interleaved channels: road, rock-coast weight
         (np.stack([road, rocky], axis=-1) * 255).astype(np.uint8).tobytes(),
-        struct.pack("<B4I", int(has_water), len(rocks), len(pebbles), len(shrubs), len(boulders)),
+        struct.pack("<B4I", int(has_water) | (int(has_cliffs) << 1), len(rocks), len(pebbles), len(shrubs), len(boulders)),
         rocks.tobytes(), pebbles.tobytes(), shrubs.tobytes(), boulders.tobytes()])
     return blob, h, road[1:-1, 1:-1], rocks, rocky[1:-2:4, 1:-2:4]
 
@@ -504,7 +507,7 @@ print()
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 header_size = 16 + len(blobs) * 16
 with open(TILES, "wb") as f:
-    f.write(struct.pack("<4s3I", b"TDRW", 3, TILES_X, TILES_Z))
+    f.write(struct.pack("<4s3I", b"TDRW", 4, TILES_X, TILES_Z))
     offset = header_size
     for data, raw in blobs:
         f.write(struct.pack("<QII", offset, len(data), raw))

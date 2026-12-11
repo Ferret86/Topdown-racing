@@ -27,14 +27,31 @@ float height_at(vec2 xz) {
 void vertex() {
 	vec2 xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 	float e = tile_cell;
-	VERTEX.y = height_at(xz);
+	float h = height_at(xz);
 	float hx = height_at(xz + vec2(e, 0.0)) - height_at(xz - vec2(e, 0.0));
 	float hz = height_at(xz + vec2(0.0, e)) - height_at(xz - vec2(0.0, e));
-	NORMAL = normalize(vec3(-hx, 2.0 * e, -hz));
+	vec3 n = normalize(vec3(-hx, 2.0 * e, -hz));
+	NORMAL = n;
 	TANGENT = normalize(vec3(2.0 * e, hx, 0.0));
 	BINORMAL = normalize(vec3(0.0, hz, 2.0 * e));
-	wpos = vec3(xz.x, VERTEX.y, xz.y);
-	up = NORMAL.y;
+	up = n.y;
+
+	// Rock faces: push the surface in and out along its normal with noise, so cliffs get
+	// bulges, hollows and broken edges the heightfield alone cannot hold. Driving surfaces
+	// are flat enough to be left alone, so the collider still matches.
+	vec3 p = vec3(xz.x, h, xz.y);
+	float rk = textureLod(mask_tex, huv(xz), 0.0).g;
+	float face = (1.0 - smoothstep(0.50, 0.84, n.y)) * smoothstep(0.05, 0.30, rk);
+	if (face > 0.0) {
+		float big = textureLod(noise_tex, vec2(p.x + p.z * 0.6, p.y * 1.4) / 26.0, 0.0).r - 0.5;
+		float mid = textureLod(noise_tex, vec2(p.x * 0.7 - p.z, p.y * 1.9) / 8.0, 0.0).r - 0.5;
+		float fine = textureLod(noise_tex, vec2(p.z * 1.3 + p.x * 0.4, p.y * 2.3) / 2.6, 0.0).r - 0.5;
+		// ridged, so the rock breaks into ribs and clefts rather than soft waves
+		float d = (0.5 - abs(big)) * 4.2 + (0.5 - abs(mid)) * 1.7 + fine * 0.7 - 2.0;
+		p += n * d * face;
+	}
+	VERTEX += p - vec3(xz.x, VERTEX.y, xz.y);
+	wpos = p;
 }
 
 void fragment() {
@@ -67,14 +84,14 @@ void fragment() {
 	layer += 0.38 * sin(layer * 2.3);   // beds of uneven thickness
 	float bedding = fract(layer);
 	float tone = texture(noise_tex, vec2(floor(layer) * 0.173, 0.31)).r;
-	vec3 rock = mix(rock_dark, rock_light, clamp(tone * 1.7 - 0.35, 0.0, 1.0));
-	rock *= mix(0.66, 1.0, smoothstep(0.0, 0.07, bedding));        // shadowed joint under every bedding
+	vec3 rock = mix(rock_dark, rock_light, clamp(0.5 + (tone - 0.5) * 1.1 + (n_mid - 0.5) * 0.5, 0.0, 1.0));
+	rock *= mix(0.80, 1.0, smoothstep(0.0, 0.09, bedding));        // shadowed joint under every bedding
 	rock *= 1.0 + 0.10 * smoothstep(0.80, 1.0, bedding);            // weathered top edge catches light
 	// joints: vertical cracks on the faces, a crazed pattern on flat rock
 	float wall = texture(crack_tex, vec2(wpos.x + wpos.z * 0.7 + n_mid * 2.5, wpos.y * 0.22 + n_hi * 0.6) / 8.0).r;
 	float slab = texture(crack_tex, (wpos.xz + n_mid * 3.0) / 9.0).r;
 	float joint = mix(wall, slab, smoothstep(0.55, 0.85, facet_up));
-	rock *= mix(0.62, 1.0, smoothstep(0.02, 0.10, joint));
+	rock *= mix(0.70, 1.0, smoothstep(0.02, 0.12, joint));
 	rock *= 0.90 + 0.22 * n_hi;
 	// lichen and salt staining
 	rock = mix(rock, vec3(0.55, 0.52, 0.36), smoothstep(0.62, 0.80, n_mid) * 0.22 * smoothstep(3.0, 9.0, wpos.y));
@@ -82,7 +99,7 @@ void fragment() {
 	col = mix(col, coast_col, max(rocky, steep * smoothstep(0.05, 0.3, mask.g)));
 	float bare = max(rocky, steep * mask.g);
 	float stone = steep * smoothstep(0.05, 0.3, mask.g);
-	NORMAL = normalize(mix(NORMAL, facet, stone));
+	NORMAL = normalize(mix(NORMAL, facet, stone * 0.85));
 
 	// --- beach: damp band, freshly wetted sheen, submerged sand with caustics
 	float damp = 1.0 - smoothstep(0.30, 0.80 + 0.30 * n_mid, wpos.y);
